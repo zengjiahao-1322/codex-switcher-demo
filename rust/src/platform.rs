@@ -140,12 +140,15 @@ mod windows {
             }
             let parameters = pointer(handle, info[1] + 0x20)?;
             let environment = pointer(handle, parameters + 0x80)?;
+            // RTL_USER_PROCESS_PARAMETERS.EnvironmentSize is in bytes on Win64.
+            let environment_size = pointer(handle, parameters + 0x3f0)?.min(262144);
             let cwd = unicode(handle, parameters + 0x38)?;
             let command = unicode(handle, parameters + 0x70)?;
             let mut bytes = Vec::new();
             let mut complete = false;
-            while bytes.len() < 262144 && !complete {
-                let chunk = read_memory(handle, environment + bytes.len(), 4096)?;
+            while bytes.len() < environment_size && !complete {
+                let remaining = environment_size - bytes.len();
+                let chunk = read_memory(handle, environment + bytes.len(), remaining.min(4096))?;
                 bytes.extend(chunk);
                 complete = bytes
                     .as_chunks::<2>()

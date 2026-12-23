@@ -135,11 +135,15 @@ test('并行释放故障黑盒：假桌面拒绝停止后恢复已停止编辑�
         ),
     ),
     editor = status.clients.find((x) => x.kind === 'ide' && x.shared);
-  assert.ok(
-    status.clients.some(
-      (x) => x.pid === target.child.pid && x.kind === 'desktop' && x.confirmed && x.shared,
-    ),
-  );
+  // Refuse the switch if a fixture could select any desktop outside its own process.
+  const desktops = status.clients.filter((x) => x.kind === 'desktop' && x.shared);
+  assert.equal(desktops.length, 1);
+  const [desktop] = desktops;
+  assert.equal(desktop.confirmed, true);
+  assert.equal(desktop.pid, target.child.pid);
+  assert.equal(desktop.desktopPid, target.child.pid);
+  assert.equal(fs.realpathSync.native(desktop.executable), fs.realpathSync.native(target.exe));
+  assert.equal(fs.realpathSync.native(desktop.desktopExecutable), fs.realpathSync.native(target.exe));
   assert.ok(editor);
   const before = read(f),
     authBefore = read(f, 'auth.json'),

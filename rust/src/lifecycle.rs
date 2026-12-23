@@ -224,6 +224,9 @@ pub async fn uninstall(app: Arc<App>, input: &Value) -> io::Result<Value> {
         config_ops::official(&app, &json!({"threadFollow":"off"}), true).await?;
     }
     let keep = input["keepData"].as_bool().unwrap_or(true);
+    if !keep {
+        crate::desktop_runtime::cleanup(&app)?;
+    }
     crate::diagnostics::log(
         &app.bridge,
         "app.uninstall",
@@ -347,6 +350,7 @@ pub async fn cli(app: &App, action: &str) -> io::Result<String> {
             if result["changed"] == true {
                 config_ops::atomic(&file, result["text"].as_str().unwrap(), Some(Some(&text)))?;
             }
+            crate::desktop_runtime::cleanup(app)?;
             let startup = crate::integration::startup_file();
             if startup.exists() {
                 fs::remove_file(startup)?;

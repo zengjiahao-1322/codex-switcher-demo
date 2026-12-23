@@ -11,6 +11,7 @@ mod config_ops;
 mod config_store;
 mod config_text;
 mod diagnostics;
+mod desktop_runtime;
 mod desktop_sidebar;
 mod editor_integration;
 mod editors;
@@ -29,6 +30,37 @@ mod switching;
 mod thread_routing;
 mod update;
 mod usage;
+
+// Give tests that use the OS home directory their own process instead of changing
+// environment variables underneath other tests running in parallel.
+#[cfg(test)]
+fn isolated_app(test: impl FnOnce(&server::App)) {
+    use std::{env, fs, process::Command};
+    if let Some(root) = env::var_os("SWITCHER_UNIT_ROOT") {
+        let root = std::path::PathBuf::from(root);
+        assert_eq!(platform::user_home(), root);
+        let app = instance::fixture_app().unwrap();
+        assert_eq!(app.bridge, root.join("bridge"));
+        assert_eq!(app.codex_home(), root.join("codex"));
+        test(&app);
+        return;
+    }
+    let root = env::temp_dir().join(format!("switcher-test-{}", editors::uuid().unwrap()));
+    fs::create_dir_all(root.join("codex")).unwrap();
+    let result = Command::new(env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+        .env("SWITCHER_UNIT_ROOT", &root)
+        .env("USERPROFILE", &root)
+        .env("HOME", &root)
+        .env("BRIDGE_HOME", root.join("bridge"))
+        .env("BRIDGE_CODEX_HOME", root.join("codex"))
+        .env("CODEX_HOME", root.join("codex"))
+        .output();
+    let ran = root.join("bridge").is_dir();
+    fs::remove_dir_all(root).unwrap();
+    let output = result.unwrap();
+    assert!(ran && output.status.success(), "{output:?}");
+}
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

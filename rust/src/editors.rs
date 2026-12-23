@@ -236,13 +236,26 @@ pub fn snapshot(home: &Path, bridge: &Path, inventory: &Value) -> io::Result<Val
         });
         let host = std::iter::once(p)
             .chain(ancestors.iter().copied())
-            .find(|a| {
+            .enumerate()
+            .find(|(_, a)| {
                 desktop(text(&a["exe"]))
                     || editor(text(&a["name"]))
                     || windows.iter().any(|w| w["pid"] == a["pid"])
             });
+        // Only ascend the nearest shell's uninterrupted Electron process tree.
+        // A different executable separates independently launched desktops.
         let shell = host
-            .filter(|a| !exe.to_lowercase().contains("openai.chatgpt") && desktop(text(&a["exe"])));
+            .filter(|(_, a)| !exe.to_lowercase().contains("openai.chatgpt") && desktop(text(&a["exe"])))
+            .map(|(index, nearest)| {
+                let mut root = nearest;
+                for &parent in &ancestors[index..] {
+                    if !same(text(&parent["exe"]), text(&root["exe"])) {
+                        break;
+                    }
+                    root = parent;
+                }
+                root
+            });
         let kind = if auxiliary {
             "auxiliary"
         } else if shell.is_some() {
@@ -340,6 +353,47 @@ pub fn snapshot(home: &Path, bridge: &Path, inventory: &Value) -> io::Result<Val
         json!({"home":home,"desktop":clients.iter().any(|c|c["kind"]=="desktop"),"ide":clients.iter().filter(|c|c["kind"]=="ide").count(),"other":clients.iter().filter(|c|c["kind"]=="cli").count(),"connectedEditors":windows.len(),"editorRunning":all.iter().any(|p|editor(text(&p["name"]))),"clients":clients,"auxiliary":auxiliary,"checkedAt":now()}),
     )
 }
+#[test]
+fn desktop_backend_replaces_unreadable_root_through_utility_process() {
+    let home = std::env::temp_dir().join(uuid().unwrap());
+    let exe = "C:/OpenAI.Codex_fixture/app/ChatGPT.exe";
+    let root = json!({"pid":10,"name":"ChatGPT.exe","exe":exe,
+        "context":{"ok":false,"error":"process_memory_unavailable"}});
+    let utility = json!({"pid":11,"parentPid":10,"name":"ChatGPT.exe","exe":exe});
+    let backend = json!({"pid":12,"parentPid":11,"name":"codex.exe",
+        "exe":"C:/OpenAI.Codex_fixture/app/resources/codex.exe","context":{"ok":true,"home":home}});
+    // platform::scan retains utility processes only in ancestry.
+    let inventory = json!({"ancestry":[root,utility,backend],"processes":[root,backend]});
+    let result = snapshot(&home, &home.join("bridge"), &inventory).unwrap();
+    let clients = result["clients"].as_array().unwrap();
+    assert_eq!(clients.len(), 1);
+    let client = &clients[0];
+    assert_eq!(client["kind"], "desktop");
+    assert_eq!(client["pid"], 12);
+    assert_eq!(client["desktopPid"], 10);
+    assert_eq!(client["desktopExecutable"], exe);
+    assert_eq!(client["confirmed"], true);
+    assert_eq!(client["shared"], true);
+}
+
+#[test]
+fn nested_desktop_does_not_inherit_a_launchers_outer_shell() {
+    let home = std::env::temp_dir().join(uuid().unwrap());
+    let outer = json!({"pid":20,"name":"ChatGPT.exe",
+        "exe":"C:/WindowsApps/OpenAI.Codex_outer/app/ChatGPT.exe"});
+    let node = json!({"pid":21,"parentPid":20,"name":"node.exe","exe":"C:/tools/node.exe"});
+    let exe = "C:/Temp/OpenAI.Codex_fixture/app/ChatGPT.exe";
+    let inner = json!({"pid":22,"parentPid":21,"name":"ChatGPT.exe","exe":exe,
+        "context":{"ok":true,"home":home}});
+    let inventory = json!({"ancestry":[outer,node,inner],"processes":[outer,inner]});
+    let result = snapshot(&home, &home.join("bridge"), &inventory).unwrap();
+    let clients = result["clients"].as_array().unwrap();
+    assert_eq!(clients.len(), 2);
+    let fixture = clients.iter().find(|c| c["pid"] == 22).unwrap();
+    assert_eq!(fixture["desktopPid"], 22);
+    assert_eq!(fixture["desktopExecutable"], exe);
+}
+
 fn timestamp(value: &Value) -> i128 {
     text(value).parse::<i128>().ok().unwrap_or_else(|| {
         time::OffsetDateTime::parse(text(value), &time::format_description::well_known::Rfc3339)

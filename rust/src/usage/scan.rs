@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     fs,
-    io::{self, BufRead, BufReader, Seek, SeekFrom},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -72,6 +72,8 @@ struct Payload {
 }
 #[derive(Default, Serialize, Deserialize)]
 struct State {
+    #[serde(default)]
+    tail: Option<String>,
     #[serde(default)]
     modern: bool,
     #[serde(default)]
@@ -363,6 +365,17 @@ fn process(
     }
     Ok(())
 }
+// Check the last complete record, never store raw conversation bytes in the index.
+fn anchor(input: &mut fs::File, position: u64) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let start = position.saturating_sub(64);
+    let mut bytes = [0; 64];
+    let tail = &mut bytes[..(position - start) as usize];
+    input.seek(SeekFrom::Start(start))?;
+    input.read_exact(tail)?;
+    Ok(format!("{:x}", Sha256::digest(tail)))
+}
+
 pub fn scan(app: &App, db: &Database, sources: &[Source], client: &str) -> io::Result<()> {
     let mut files = vec![];
     if client == "codex" {
@@ -406,46 +419,68 @@ pub fn scan(app: &App, db: &Database, sources: &[Source], client: &str) -> io::R
             {
                 continue;
             }
-            let append = !compressed
-                && old.as_ref().is_some_and(|v| {
-                    v["size"].as_u64().is_some_and(|n| n < size)
-                        && text(&v["mtime"]).rsplit(':').next() == mtime.rsplit(':').next()
-                });
-            let mut state: State = if append {
-                serde_json::from_str(text(&old.as_ref().unwrap()["state"]))
-                    .map_err(io::Error::other)?
-            } else {
-                db.query("DELETE FROM requests WHERE file=?", &[json!(key)])?;
-                State::default()
-            };
-            let offset = if append {
-                old.as_ref().unwrap()["offset"].as_u64().unwrap_or(0)
-            } else {
-                0
-            };
             let mut input = fs::File::open(&file)?;
-            let mut reader: Box<dyn BufRead> = if compressed {
-                Box::new(BufReader::new(
-                    ruzstd::decoding::StreamingDecoder::new(input).map_err(io::Error::other)?,
-                ))
-            } else {
-                input.seek(SeekFrom::Start(offset))?;
-                Box::new(BufReader::new(input))
-            };
-            let mut position = offset;
+            let mut offset = 0;
+            let mut state = State::default();
+            if let Some(old) = old
+                && !compressed
+                && old["size"].as_u64().is_some_and(|n| n < size)
+                && text(&old["mtime"]).rsplit(':').next() == mtime.rsplit(':').next()
+                && let Some(end) = old["offset"].as_u64().filter(|n| *n > 0)
+            {
+                let saved: State =
+                    serde_json::from_str(text(&old["state"])).map_err(io::Error::other)?;
+                // In-place rewrites can preserve the inode or NTFS creation time.
+                let matches = if let Some(tail) = &saved.tail {
+                    anchor(&mut input, end)? == *tail
+                } else {
+                    let mut last = [0];
+                    input.seek(SeekFrom::Start(end - 1))?;
+                    input.read_exact(&mut last)?;
+                    last[0] == b'\n'
+                };
+                if matches {
+                    offset = end;
+                    state = saved;
+                }
+            }
             let mut line = vec![];
-            loop {
-                line.clear();
-                let read = reader.read_until(b'\n', &mut line)?;
-                if read == 0 {
-                    break;
+            let position = 'scan: loop {
+                if offset == 0 {
+                    db.query("DELETE FROM requests WHERE file=?", &[json!(key)])?;
+                    state = State::default();
                 }
-                if !line.ends_with(b"\n") {
-                    break;
+                input.seek(SeekFrom::Start(offset))?;
+                let mut reader: Box<dyn BufRead + '_> = if compressed {
+                    Box::new(BufReader::new(
+                        ruzstd::decoding::StreamingDecoder::new(&mut input)
+                            .map_err(io::Error::other)?,
+                    ))
+                } else {
+                    Box::new(BufReader::new(&mut input))
+                };
+                let mut position = offset;
+                loop {
+                    line.clear();
+                    let read = reader.read_until(b'\n', &mut line)?;
+                    if !line.ends_with(b"\n") {
+                        break 'scan position;
+                    }
+                    let event = match serde_json::from_slice(&line) {
+                        Ok(event) => event,
+                        Err(_) if offset > 0 && state.tail.is_none() => {
+                            // A legacy cursor has no anchor. Discard partial inserts and retry once.
+                            offset = 0;
+                            continue 'scan;
+                        }
+                        Err(error) => return Err(io::Error::other(error)),
+                    };
+                    process(db, sources, client, &key, position, event, &mut state)?;
+                    position += read as u64;
                 }
-                let e: Envelope = serde_json::from_slice(&line).map_err(io::Error::other)?;
-                process(db, sources, client, &key, position, e, &mut state)?;
-                position += read as u64;
+            };
+            if !compressed && position > 0 {
+                state.tail = Some(anchor(&mut input, position)?);
             }
             db.query(
                 "INSERT OR REPLACE INTO files VALUES(?,?,?,?,?)",
@@ -479,4 +514,52 @@ fn identity(m: &fs::Metadata) -> u64 {
 fn identity(m: &fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
     m.ino()
+}
+
+#[test]
+fn rescans_rewritten_rollout_with_and_without_anchor() {
+    use std::io::Write;
+    crate::isolated_app(|app| {
+        let db = database(&app.bridge).unwrap();
+        let dir = app.codex_home().join("sessions");
+        fs::create_dir_all(&dir).unwrap();
+        let mut file = fs::File::create(dir.join("rollout.jsonl")).unwrap();
+        let row = |id: &str| {
+            format!(
+                "{}\n",
+                json!({"timestamp":"2026-11-23T01:00:00Z","type":"token_usage_record",
+                "payload":{"thread_id":"t","response_id":id}})
+            )
+        };
+        let mut rewrite = |contents: String, expected: &[&str]| {
+            file.rewind().unwrap();
+            file.write_all(contents.as_bytes()).unwrap();
+            scan(app, &db, &[], "codex").unwrap();
+            let rows = db
+                .query("SELECT uid FROM requests ORDER BY uid", &[])
+                .unwrap();
+            assert_eq!(
+                rows.iter().map(|r| text(&r["uid"])).collect::<Vec<_>>(),
+                expected
+            );
+        };
+        rewrite(row("a"), &["t:a"]);
+        let state = || {
+            let rows = db.query("SELECT state FROM files", &[]).unwrap();
+            serde_json::from_str::<Value>(text(&rows[0]["state"])).unwrap()
+        };
+        assert!(state()["tail"].is_string());
+        // The old offset is still a line boundary, but the first record changed.
+        rewrite(row("b") + &row("c"), &["t:b", "t:c"]);
+        let mut legacy = state();
+        legacy.as_object_mut().unwrap().remove("tail");
+        db.query("UPDATE files SET state=?", &[json!(legacy.to_string())])
+            .unwrap();
+        // With a legacy state the cursor now lands inside the second record.
+        rewrite(
+            row("longer") + &row("d") + &row("e"),
+            &["t:d", "t:e", "t:longer"],
+        );
+        assert!(state()["tail"].is_string());
+    });
 }

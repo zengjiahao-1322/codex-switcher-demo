@@ -35,7 +35,7 @@ async fn selected_desktop(snapshot: &Value) -> io::Result<Option<String>> {
         .any(|c| c["kind"] == "desktop" && c["confirmed"] != true)
     {
         return Err(io::Error::other(
-            "尚未读到桌面端的配置目录，请先在客户端列表核对进程读取错误。",
+            "尚未读到桌面端的配置目录，请先在客户端列表核对进程读取错误，或先完全退出 Codex 桌面端后再切换。",
         ));
     }
     if let Some(c) = clients
@@ -81,6 +81,45 @@ async fn selected_desktop(snapshot: &Value) -> io::Result<Option<String>> {
     }
     Ok(None)
 }
+async fn preflight_desktop(bridge: &Path, job: &Value, snapshot: &Value) -> io::Result<Option<String>> {
+    selected_desktop(snapshot).await.inspect_err(|error| {
+        let clients = snapshot["clients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["kind"] == "desktop")
+            .map(|c| json!({
+                "pid":c["pid"], "desktopPid":c["desktopPid"], "confirmed":c["confirmed"],
+                "shared":c["shared"], "error":c["error"]
+            }))
+            .collect::<Vec<_>>();
+        let _ = log(bridge, "switch.rejected", json!({
+            "kind":job["kind"], "source":job["source"], "reason":error.to_string(), "clients":clients
+        }));
+    })
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn rejected_desktop_preflight_logs_only_desktop_summary() {
+    let bridge = std::env::temp_dir().join(editors::uuid().unwrap());
+    let job = json!({"kind":"official","source":"web"});
+    let client = json!({"pid":42,"desktopPid":40,"confirmed":false,"shared":false,
+        "error":"process_memory_unavailable"});
+    let mut desktop = client.clone();
+    desktop["kind"] = json!("desktop");
+    desktop["home"] = json!("private-path");
+    let snapshot = json!({"clients":[desktop,{"kind":"cli"}]});
+    let error = preflight_desktop(&bridge, &job, &snapshot).await.unwrap_err();
+    let line = fs::read_to_string(bridge.join("logs/switcher.log")).unwrap();
+    fs::remove_dir_all(bridge).unwrap();
+    let entry: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(entry["event"], "switch.rejected");
+    assert_eq!(entry["kind"], "official");
+    assert_eq!(entry["source"], "web");
+    assert_eq!(entry["reason"], error.to_string());
+    assert_eq!(entry["clients"], json!([client]));
+}
+
 fn check_editors(snapshot: &Value) -> io::Result<()> {
     let clients = snapshot["clients"].as_array().unwrap();
     if clients.iter().any(|c| {
@@ -186,7 +225,7 @@ pub async fn schedule(app: Arc<App>, action: &str, input: &Value) -> io::Result<
         _ => unreachable!(),
     }
     let snapshot = editors::status(&app).await?;
-    job["desktopExe"] = json!(selected_desktop(&snapshot).await?);
+    job["desktopExe"] = json!(preflight_desktop(&app.bridge, &job, &snapshot).await?);
     let file = app.bridge.join("account-switch-job.json");
     write_json(&file, &job)?;
     let mut command = tokio::process::Command::new(std::env::current_exe()?);
@@ -318,6 +357,27 @@ async fn stop_set(ids: Vec<u32>) -> io::Result<()> {
         Ok(())
     }
 }
+fn reopened_desktop(snapshot: &Value, exe: &str) -> Option<Value> {
+    let client = snapshot["clients"].as_array()?.iter().find(|c| {
+        c["kind"] == "desktop"
+            && c["confirmed"] == true
+            && c["shared"] == true
+            && editors::same(text(&c["desktopExecutable"]), exe)
+    })?;
+    Some(json!({"pid":client["desktopPid"],"startedAt":client["startedAt"]}))
+}
+
+#[test]
+fn reopen_confirms_the_shell_from_its_remaining_backend() {
+    let exe = "C:/OpenAI.Codex_fixture/app/ChatGPT.exe";
+    let snapshot = json!({"clients":[
+        {"kind":"desktop","shared":false,"confirmed":true,"desktopExecutable":exe,"desktopPid":10},
+        {"kind":"desktop","shared":true,"confirmed":true,"desktopExecutable":exe,
+         "desktopPid":20,"executable":"C:/fixture/codex.exe","pid":22}
+    ]});
+    assert_eq!(reopened_desktop(&snapshot, exe).unwrap()["pid"], 20);
+}
+
 async fn reopen(app: &App, exe: &str) -> io::Result<Value> {
     #[cfg(windows)]
     {
@@ -340,12 +400,8 @@ async fn reopen(app: &App, exe: &str) -> io::Result<Value> {
     let until = Instant::now() + Duration::from_secs(20);
     while Instant::now() < until {
         let snapshot = editors::status(app).await?;
-        if let Some(c) = snapshot["clients"].as_array().unwrap().iter().find(|c| {
-            editors::same(text(&c["executable"]), exe)
-                && c["confirmed"] == true
-                && c["shared"] == true
-        }) {
-            return Ok(json!({"pid":c["pid"],"startedAt":c["startedAt"]}));
+        if let Some(desktop) = reopened_desktop(&snapshot, exe) {
+            return Ok(desktop);
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -436,6 +492,7 @@ async fn run(app: Arc<App>, job: Value) -> io::Result<()> {
         state.end("release", at, error.as_deref())?;
         desktop_result?;
         editor_result?;
+        let prev_identity = crate::desktop_runtime::identity(&app);
         let at = state.begin("apply", "保存并应用目标配置")?;
         let applied = async {
             if state.job["resumeThreads"] == true { return Ok(json!({"label":"当前来源"})); }
@@ -452,6 +509,12 @@ async fn run(app: Arc<App>, job: Value) -> io::Result<()> {
         state.end("apply", at, applied.as_ref().err().map(ToString::to_string).as_deref())?;
         let applied = applied?;
         state.applied = true;
+        let next_identity = crate::desktop_runtime::identity(&app);
+        if let Err(error) = crate::desktop_runtime::swap(
+            &app, &latest, prev_identity.as_deref(), next_identity.as_deref(),
+        ) {
+            let _ = log(&app.bridge, "desktop.runtimeCache", json!({"error":error.to_string()}));
+        }
         state.job["desktopSidebar"] = match crate::desktop_sidebar::share(&app, &latest) {
             Ok(result) => result,
             Err(error) => {
