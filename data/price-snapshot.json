@@ -1,8 +1,120 @@
 {
   "source": "openrouter",
-  "fetchedAt": "2026-11-28T07:17:39.409Z",
+  "fetchedAt": "2026-12-23T10:56:11.611Z",
   "version": 1,
   "models": [
+    {
+      "id": "openai/gpt-6.2-cyber",
+      "pricing": {
+        "prompt": "0.00004",
+        "completion": "0.0002",
+        "input_cache_read": "0.000002",
+        "input_cache_write": "0.00005",
+        "overrides": [
+          {
+            "min_prompt_tokens": 272000,
+            "prompt": "0.00008",
+            "completion": "0.0003",
+            "input_cache_read": "0.000004",
+            "input_cache_write": "0.0001"
+          }
+        ]
+      }
+    },
+    {
+      "id": "anthropic/claude-opus-5.6",
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00002",
+        "web_search": "0.01",
+        "input_cache_read": "0.0000002",
+        "input_cache_write": "0.000005",
+        "input_cache_write_1h": "0.000008"
+      }
+    },
+    {
+      "id": "anthropic/claude-sonnet-5.6",
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00001",
+        "web_search": "0.01",
+        "input_cache_read": "0.0000001",
+        "input_cache_write": "0.0000025",
+        "input_cache_write_1h": "0.000004"
+      }
+    },
+    {
+      "id": "google/gemini-helium",
+      "pricing": {
+        "prompt": "0.0000015",
+        "completion": "0.0000075",
+        "image": "0.0000015",
+        "audio": "0.0000015",
+        "input_audio_cache": "0.000000075",
+        "web_search": "0.014",
+        "internal_reasoning": "0.0000075",
+        "input_cache_read": "0.000000075"
+      }
+    },
+    {
+      "id": "google/lyria-4",
+      "pricing": {
+        "prompt": "0",
+        "completion": "0",
+        "request": "0.1"
+      }
+    },
+    {
+      "id": "deepseek/deepseek-v4.1-flash-1214",
+      "pricing": {
+        "prompt": "0.000000019",
+        "completion": "0.00000013",
+        "input_cache_read": "0.0000000006"
+      }
+    },
+    {
+      "id": "openai/gpt-6.3-astra",
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00004",
+        "web_search": "0.01",
+        "input_cache_read": "0.0000004",
+        "input_cache_write": "0.00001",
+        "overrides": [
+          {
+            "min_prompt_tokens": 272000,
+            "prompt": "0.000016",
+            "completion": "0.00006",
+            "input_cache_read": "0.0000008",
+            "input_cache_write": "0.00002"
+          }
+        ]
+      }
+    },
+    {
+      "id": "google/gemini-nano-banana-3",
+      "pricing": {
+        "prompt": "0.0000015",
+        "completion": "0.0000075",
+        "image_output": "0.00003",
+        "web_search": "0.014"
+      }
+    },
+    {
+      "id": "qwen/qwen4-35b-a3b",
+      "pricing": {
+        "prompt": "0.00000002",
+        "completion": "0.00000015"
+      }
+    },
+    {
+      "id": "z-ai/glm-5.4",
+      "pricing": {
+        "prompt": "0.0000014",
+        "completion": "0.0000044",
+        "input_cache_read": "0.00000026"
+      }
+    },
     {
       "id": "google/gemini-4-neon",
       "pricing": {
@@ -13,8 +125,7 @@
         "input_audio_cache": "0.00000015",
         "web_search": "0.014",
         "internal_reasoning": "0.000015",
-        "input_cache_read": "0.00000015",
-        "input_cache_write": "0.0000000833333333333333"
+        "input_cache_read": "0.00000015"
       }
     },
     {
@@ -112,26 +223,35 @@
         "input_audio_cache": "0.000000075",
         "web_search": "0.014",
         "internal_reasoning": "0.0000075",
-        "input_cache_read": "0.000000075",
-        "input_cache_write": "0.0000000833333333333333"
+        "input_cache_read": "0.000000075"
       }
     },
     {
       "id": "google/gemini-4-carbon",
       "pricing": {
-        "prompt": "0.000002",
-        "completion": "0.00001",
-        "image": "0.000002",
-        "audio": "0.000002",
-        "input_audio_cache": "0.0000001",
+        "prompt": "0.000004",
+        "completion": "0.00002",
+        "image": "0.000004",
+        "audio": "0.000004",
+        "input_audio_cache": "0.0000002",
         "web_search": "0.014",
-        "internal_reasoning": "0.00001",
-        "input_cache_read": "0.0000001",
-        "input_cache_write": "0.0000001875"
+        "internal_reasoning": "0.00002",
+        "input_cache_read": "0.0000002"
       }
     },
     {
       "id": "anthropic/claude-fable-5.2",
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00004",
+        "web_search": "0.01",
+        "input_cache_read": "0.0000002",
+        "input_cache_write": "0.00001",
+        "input_cache_write_1h": "0.000016"
+      }
+    },
+    {
+      "id": "anthropic/claude-mythos-5.2",
       "pricing": {
         "prompt": "0.000008",
         "completion": "0.00004",
@@ -163,6 +283,47 @@
         "prompt": "0.00000037",
         "completion": "0.00000125",
         "input_cache_read": "0.000000075"
+      }
+    },
+    {
+      "id": "openai/gpt-5.6-cyber",
+      "pricing": {
+        "prompt": "0.0000125",
+        "completion": "0.000075",
+        "web_search": "0.01",
+        "input_cache_read": "0.00000125",
+        "input_cache_write": "0.000015625",
+        "overrides": [
+          {
+            "min_prompt_tokens": 272000,
+            "prompt": "0.000025",
+            "completion": "0.0001125",
+            "input_cache_read": "0.0000025",
+            "input_cache_write": "0.00003125"
+          }
+        ]
+      }
+    },
+    {
+      "id": "anthropic/claude-mythos-5",
+      "pricing": {
+        "prompt": "0.00001",
+        "completion": "0.00005",
+        "web_search": "0.01",
+        "input_cache_read": "0.000001",
+        "input_cache_write": "0.0000125",
+        "input_cache_write_1h": "0.00002"
+      }
+    },
+    {
+      "id": "anthropic/claude-mythos-5.1",
+      "pricing": {
+        "prompt": "0.00001",
+        "completion": "0.00005",
+        "web_search": "0.01",
+        "input_cache_read": "0.00000025",
+        "input_cache_write": "0.0000125",
+        "input_cache_write_1h": "0.00002"
       }
     },
     {
@@ -206,112 +367,30 @@
     {
       "id": "moonshotai/kimi-k3.1-pro",
       "pricing": {
-        "prompt": "0.0000002403",
-        "completion": "0.0000084023",
-        "input_cache_read": "0.0000002"
+        "prompt": "0.0000003",
+        "completion": "0.000008",
+        "input_cache_read": "0.00000015"
       }
     },
     {
       "id": "deepseek/deepseek-v4.1-flash-1017",
       "pricing": {
-        "prompt": "0.00000015",
-        "completion": "0.0000006",
-        "input_cache_read": "0.000000003",
-        "overrides": [
-          {
-            "utc_days": [
-              "saturday",
-              "sunday"
-            ],
-            "prompt": "0.00000015",
-            "completion": "0.0000006",
-            "input_cache_read": "0.000000003"
-          },
-          {
-            "utc_days": [
-              "monday",
-              "tuesday",
-              "wednesday",
-              "thursday",
-              "friday"
-            ],
-            "utc_start": 0,
-            "utc_end": 100,
-            "prompt": "0.00000015",
-            "completion": "0.0000006",
-            "input_cache_read": "0.000000003"
-          },
-          {
-            "utc_days": [
-              "monday",
-              "tuesday",
-              "wednesday",
-              "thursday",
-              "friday"
-            ],
-            "utc_start": 100,
-            "utc_end": 400,
-            "prompt": "0.0000003",
-            "completion": "0.0000012",
-            "input_cache_read": "0.000000006"
-          },
-          {
-            "utc_days": [
-              "monday",
-              "tuesday",
-              "wednesday",
-              "thursday",
-              "friday"
-            ],
-            "utc_start": 400,
-            "utc_end": 600,
-            "prompt": "0.00000015",
-            "completion": "0.0000006",
-            "input_cache_read": "0.000000003"
-          },
-          {
-            "utc_days": [
-              "monday",
-              "tuesday",
-              "wednesday",
-              "thursday",
-              "friday"
-            ],
-            "utc_start": 600,
-            "utc_end": 1000,
-            "prompt": "0.0000003",
-            "completion": "0.0000012",
-            "input_cache_read": "0.000000006"
-          },
-          {
-            "utc_days": [
-              "monday",
-              "tuesday",
-              "wednesday",
-              "thursday",
-              "friday"
-            ],
-            "utc_start": 1000,
-            "utc_end": 0,
-            "prompt": "0.00000015",
-            "completion": "0.0000006",
-            "input_cache_read": "0.000000003"
-          }
-        ]
+        "prompt": "0.000000098",
+        "completion": "0.000000294",
+        "input_cache_read": "0.00000000294"
       }
     },
     {
       "id": "google/gemini-4-argon",
       "pricing": {
-        "prompt": "0.000002",
-        "completion": "0.00001",
-        "image": "0.000002",
-        "audio": "0.000002",
-        "input_audio_cache": "0.0000001",
+        "prompt": "0.000004",
+        "completion": "0.00002",
+        "image": "0.000004",
+        "audio": "0.000004",
+        "input_audio_cache": "0.0000002",
         "web_search": "0.014",
-        "internal_reasoning": "0.00001",
-        "input_cache_read": "0.0000001",
-        "input_cache_write": "0.0000001875"
+        "internal_reasoning": "0.00002",
+        "input_cache_read": "0.0000002"
       }
     },
     {
@@ -532,9 +611,9 @@
     {
       "id": "deepseek/deepseek-v4.1-flash",
       "pricing": {
-        "prompt": "0.000000051",
-        "completion": "0.000000567",
-        "input_cache_read": "0.000000018"
+        "prompt": "0.00000013",
+        "completion": "0.00000059",
+        "input_cache_read": "0.000000002"
       }
     },
     {
@@ -580,7 +659,8 @@
       "pricing": {
         "prompt": "0.000002",
         "completion": "0.000006",
-        "input_cache_read": "0.00000025"
+        "input_cache_read": "0.00000025",
+        "input_cache_write": "0.0000025"
       }
     },
     {
@@ -613,15 +693,16 @@
       "pricing": {
         "prompt": "0.00000015",
         "completion": "0.00000047",
-        "input_cache_read": "0.000000016"
+        "input_cache_read": "0.000000016",
+        "input_cache_write": "0.0000002"
       }
     },
     {
       "id": "z-ai/glm-5.3-flash",
       "pricing": {
-        "prompt": "0.00000015",
-        "completion": "0.0000005",
-        "input_cache_read": "0.00000003"
+        "prompt": "0.000000075",
+        "completion": "0.00000025",
+        "input_cache_read": "0.000000015"
       }
     },
     {
@@ -635,9 +716,9 @@
     {
       "id": "z-ai/glm-5.3",
       "pricing": {
-        "prompt": "0.0000000699",
-        "completion": "0.0000014",
-        "input_cache_read": "0.0000000689"
+        "prompt": "0.0000000774",
+        "completion": "0.000001554",
+        "input_cache_read": "0.0000000765"
       }
     },
     {
@@ -673,9 +754,90 @@
     {
       "id": "deepseek/deepseek-v4-pro-0813",
       "pricing": {
-        "prompt": "0.0000000999",
-        "completion": "0.000005",
-        "input_cache_read": "0.0000000999"
+        "prompt": "0.00000066",
+        "completion": "0.00000198",
+        "input_cache_read": "0.000000022",
+        "overrides": [
+          {
+            "utc_days": [
+              "saturday",
+              "sunday"
+            ],
+            "prompt": "0.00000066",
+            "completion": "0.00000198",
+            "input_cache_read": "0.000000022"
+          },
+          {
+            "utc_days": [
+              "monday",
+              "tuesday",
+              "wednesday",
+              "thursday",
+              "friday"
+            ],
+            "utc_start": 0,
+            "utc_end": 100,
+            "prompt": "0.00000066",
+            "completion": "0.00000198",
+            "input_cache_read": "0.000000022"
+          },
+          {
+            "utc_days": [
+              "monday",
+              "tuesday",
+              "wednesday",
+              "thursday",
+              "friday"
+            ],
+            "utc_start": 100,
+            "utc_end": 400,
+            "prompt": "0.00000132",
+            "completion": "0.00000396",
+            "input_cache_read": "0.000000044"
+          },
+          {
+            "utc_days": [
+              "monday",
+              "tuesday",
+              "wednesday",
+              "thursday",
+              "friday"
+            ],
+            "utc_start": 400,
+            "utc_end": 600,
+            "prompt": "0.00000066",
+            "completion": "0.00000198",
+            "input_cache_read": "0.000000022"
+          },
+          {
+            "utc_days": [
+              "monday",
+              "tuesday",
+              "wednesday",
+              "thursday",
+              "friday"
+            ],
+            "utc_start": 600,
+            "utc_end": 1000,
+            "prompt": "0.00000132",
+            "completion": "0.00000396",
+            "input_cache_read": "0.000000044"
+          },
+          {
+            "utc_days": [
+              "monday",
+              "tuesday",
+              "wednesday",
+              "thursday",
+              "friday"
+            ],
+            "utc_start": 1000,
+            "utc_end": 0,
+            "prompt": "0.00000066",
+            "completion": "0.00000198",
+            "input_cache_read": "0.000000022"
+          }
+        ]
       }
     },
     {
@@ -698,9 +860,9 @@
     {
       "id": "deepseek/deepseek-v4-flash-0731",
       "pricing": {
-        "prompt": "0.0000000456",
-        "completion": "0.00000027",
-        "input_cache_read": "0.000000035"
+        "prompt": "0.00000006",
+        "completion": "0.00000018",
+        "input_cache_read": "0.000000015"
       }
     },
     {
@@ -771,7 +933,7 @@
       "id": "moonshotai/kimi-k3",
       "pricing": {
         "prompt": "0.000000192",
-        "completion": "0.000016",
+        "completion": "0.0000159",
         "input_cache_read": "0.000000182"
       }
     },
@@ -854,18 +1016,18 @@
     {
       "id": "openai/gpt-5.6-sol-pro",
       "pricing": {
-        "prompt": "0.000004",
-        "completion": "0.00002",
+        "prompt": "0.000005",
+        "completion": "0.00003",
         "web_search": "0.01",
-        "input_cache_read": "0.0000004",
-        "input_cache_write": "0.000005",
+        "input_cache_read": "0.0000005",
+        "input_cache_write": "0.00000625",
         "overrides": [
           {
             "min_prompt_tokens": 272000,
-            "prompt": "0.000008",
-            "completion": "0.00003",
-            "input_cache_read": "0.0000008",
-            "input_cache_write": "0.00001"
+            "prompt": "0.00001",
+            "completion": "0.000045",
+            "input_cache_read": "0.000001",
+            "input_cache_write": "0.0000125"
           }
         ]
       }
@@ -873,18 +1035,18 @@
     {
       "id": "openai/gpt-5.6-sol",
       "pricing": {
-        "prompt": "0.000004",
-        "completion": "0.00002",
+        "prompt": "0.0000055",
+        "completion": "0.000033",
         "web_search": "0.01",
-        "input_cache_read": "0.0000004",
-        "input_cache_write": "0.000005",
+        "input_cache_read": "0.00000055",
+        "input_cache_write": "0.000006875",
         "overrides": [
           {
             "min_prompt_tokens": 272000,
-            "prompt": "0.000008",
-            "completion": "0.00003",
-            "input_cache_read": "0.0000008",
-            "input_cache_write": "0.00001"
+            "prompt": "0.000011",
+            "completion": "0.0000495",
+            "input_cache_read": "0.0000011",
+            "input_cache_write": "0.00001375"
           }
         ]
       }
@@ -961,9 +1123,9 @@
     {
       "id": "moonshotai/kimi-k2.7-code",
       "pricing": {
-        "prompt": "0.0000006",
-        "completion": "0.000003",
-        "input_cache_read": "0.00000012"
+        "prompt": "0.00000063",
+        "completion": "0.0000035",
+        "input_cache_read": "0.00000015"
       }
     },
     {
@@ -1104,16 +1266,17 @@
     {
       "id": "qwen/qwen3.6-35b-a3b",
       "pricing": {
-        "prompt": "0.0000001",
-        "completion": "0.00000089",
-        "input_cache_read": "0.000000035"
+        "prompt": "0.00000012",
+        "completion": "0.0000009",
+        "input_cache_read": "0.000000108"
       }
     },
     {
       "id": "qwen/qwen3.6-27b",
       "pricing": {
-        "prompt": "0.00000032",
-        "completion": "0.0000032"
+        "prompt": "0.00000045",
+        "completion": "0.0000032",
+        "input_cache_read": "0.0000001"
       }
     },
     {
@@ -1151,9 +1314,9 @@
     {
       "id": "deepseek/deepseek-v4-pro",
       "pricing": {
-        "prompt": "0.00000027899",
-        "completion": "0.0000015579",
-        "input_cache_read": "0.00000024"
+        "prompt": "0.000000888188",
+        "completion": "0.0000015082",
+        "input_cache_read": "0.0000002"
       }
     },
     {
@@ -1196,15 +1359,15 @@
     {
       "id": "z-ai/glm-5.1",
       "pricing": {
-        "prompt": "0.0000014",
-        "completion": "0.0000044",
-        "input_cache_read": "0.00000026"
+        "prompt": "0.000000966",
+        "completion": "0.000003036",
+        "input_cache_read": "0.0000001794"
       }
     },
     {
       "id": "google/gemma-4-26b-a4b-it",
       "pricing": {
-        "prompt": "0.0000000675",
+        "prompt": "0.000000075",
         "completion": "0.000000225",
         "input_cache_read": "0.0000000375"
       }
@@ -1278,14 +1441,16 @@
       "id": "google/lyria-3-pro-preview",
       "pricing": {
         "prompt": "0",
-        "completion": "0"
+        "completion": "0",
+        "request": "0.08"
       }
     },
     {
       "id": "google/lyria-3-clip-preview",
       "pricing": {
         "prompt": "0",
-        "completion": "0"
+        "completion": "0",
+        "request": "0.04"
       }
     },
     {
@@ -1304,14 +1469,6 @@
         "completion": "0.0000045",
         "web_search": "0.01",
         "input_cache_read": "0.000000075"
-      }
-    },
-    {
-      "id": "z-ai/glm-5-turbo",
-      "pricing": {
-        "prompt": "0.0000012",
-        "completion": "0.000004",
-        "input_cache_read": "0.00000024"
       }
     },
     {
@@ -1380,7 +1537,7 @@
     {
       "id": "qwen/qwen3.5-35b-a3b",
       "pricing": {
-        "prompt": "0.00000014",
+        "prompt": "0.00000015",
         "completion": "0.000001",
         "input_cache_read": "0.00000005"
       }
@@ -1491,17 +1648,17 @@
     {
       "id": "qwen/qwen3.5-397b-a17b",
       "pricing": {
-        "prompt": "0.0000005",
-        "completion": "0.0000036",
-        "input_cache_read": "0.0000003"
+        "prompt": "0.00000045",
+        "completion": "0.000003",
+        "input_cache_read": "0.00000022"
       }
     },
     {
       "id": "z-ai/glm-5",
       "pricing": {
-        "prompt": "0.000001",
-        "completion": "0.0000032",
-        "input_cache_read": "0.0000002"
+        "prompt": "0.0000006",
+        "completion": "0.00000192",
+        "input_cache_read": "0.00000012"
       }
     },
     {
@@ -1527,7 +1684,8 @@
       "id": "moonshotai/kimi-k2.5",
       "pricing": {
         "prompt": "0.0000006",
-        "completion": "0.000003"
+        "completion": "0.000003",
+        "input_cache_read": "0.0000001"
       }
     },
     {
@@ -1560,16 +1718,15 @@
       "pricing": {
         "prompt": "0.00000175",
         "completion": "0.000014",
-        "web_search": "0.01",
         "input_cache_read": "0.000000175"
       }
     },
     {
       "id": "z-ai/glm-4.7",
       "pricing": {
-        "prompt": "0.0000006",
-        "completion": "0.0000022",
-        "input_cache_read": "0.00000011"
+        "prompt": "0.0000004",
+        "completion": "0.00000175",
+        "input_cache_read": "0.00000008"
       }
     },
     {
@@ -1591,7 +1748,6 @@
       "pricing": {
         "prompt": "0.00000175",
         "completion": "0.000014",
-        "web_search": "0.01",
         "input_cache_read": "0.000000175"
       }
     },
@@ -1625,7 +1781,6 @@
       "pricing": {
         "prompt": "0.00000125",
         "completion": "0.00001",
-        "web_search": "0.01",
         "input_cache_read": "0.000000125"
       }
     },
@@ -1677,7 +1832,6 @@
       "pricing": {
         "prompt": "0.00000125",
         "completion": "0.00001",
-        "web_search": "0.01",
         "input_cache_read": "0.00000013"
       }
     },
@@ -1686,26 +1840,15 @@
       "pricing": {
         "prompt": "0.00000025",
         "completion": "0.000002",
-        "web_search": "0.01",
         "input_cache_read": "0.00000003"
       }
     },
     {
       "id": "openai/gpt-oss-safeguard-20b",
       "pricing": {
-        "prompt": "0.000000075",
-        "completion": "0.0000003",
-        "input_cache_read": "0.0000000375"
-      }
-    },
-    {
-      "id": "openai/gpt-5-image-mini",
-      "pricing": {
-        "prompt": "0.0000025",
-        "completion": "0.000002",
-        "image_output": "0.000008",
-        "web_search": "0.01",
-        "input_cache_read": "0.00000025"
+        "prompt": "0.00000017",
+        "completion": "0.00000036",
+        "input_cache_read": "0.00000009"
       }
     },
     {
@@ -1725,16 +1868,6 @@
         "prompt": "0.00000025",
         "completion": "0.00000075",
         "input_cache_read": "0.00000012"
-      }
-    },
-    {
-      "id": "openai/gpt-5-image",
-      "pricing": {
-        "prompt": "0.00001",
-        "completion": "0.00001",
-        "image_output": "0.00004",
-        "web_search": "0.01",
-        "input_cache_read": "0.00000125"
       }
     },
     {
@@ -1760,14 +1893,6 @@
       }
     },
     {
-      "id": "openai/gpt-5-pro",
-      "pricing": {
-        "prompt": "0.000015",
-        "completion": "0.00012",
-        "web_search": "0.01"
-      }
-    },
-    {
       "id": "z-ai/glm-4.6",
       "pricing": {
         "prompt": "0.0000005",
@@ -1783,17 +1908,7 @@
         "web_search": "0.01",
         "input_cache_read": "0.0000003",
         "input_cache_write": "0.00000375",
-        "input_cache_write_1h": "0.000006",
-        "overrides": [
-          {
-            "min_prompt_tokens": 200000,
-            "prompt": "0.000006",
-            "completion": "0.0000225",
-            "input_cache_read": "0.0000006",
-            "input_cache_write": "0.0000075",
-            "input_cache_write_1h": "0.000012"
-          }
-        ]
+        "input_cache_write_1h": "0.000006"
       }
     },
     {
@@ -1846,16 +1961,8 @@
     {
       "id": "qwen/qwen3-next-80b-a3b-instruct",
       "pricing": {
-        "prompt": "0.0000001",
-        "completion": "0.0000011",
-        "input_cache_read": "0.00000007"
-      }
-    },
-    {
-      "id": "moonshotai/kimi-k2-0905",
-      "pricing": {
-        "prompt": "0.0000006",
-        "completion": "0.0000025"
+        "prompt": "0.00000009",
+        "completion": "0.0000011"
       }
     },
     {
@@ -1867,19 +1974,10 @@
       }
     },
     {
-      "id": "z-ai/glm-4.5v",
-      "pricing": {
-        "prompt": "0.0000006",
-        "completion": "0.0000018",
-        "input_cache_read": "0.00000011"
-      }
-    },
-    {
       "id": "openai/gpt-5",
       "pricing": {
         "prompt": "0.00000125",
         "completion": "0.00001",
-        "web_search": "0.01",
         "input_cache_read": "0.000000125"
       }
     },
@@ -1888,8 +1986,7 @@
       "pricing": {
         "prompt": "0.00000025",
         "completion": "0.000002",
-        "web_search": "0.01",
-        "input_cache_read": "0.000000025"
+        "input_cache_read": "0.00000003"
       }
     },
     {
@@ -1897,16 +1994,14 @@
       "pricing": {
         "prompt": "0.00000005",
         "completion": "0.0000004",
-        "web_search": "0.01",
-        "input_cache_read": "0.000000005"
+        "input_cache_read": "0.00000001"
       }
     },
     {
       "id": "openai/gpt-oss-120b",
       "pricing": {
-        "prompt": "0.00000005",
-        "completion": "0.00000025",
-        "input_cache_read": "0.00000005"
+        "prompt": "0.00000009",
+        "completion": "0.00000036"
       }
     },
     {
@@ -1931,8 +2026,8 @@
     {
       "id": "qwen/qwen3-coder-30b-a3b-instruct",
       "pricing": {
-        "prompt": "0.00000007",
-        "completion": "0.00000028"
+        "prompt": "0.00000015",
+        "completion": "0.0000006"
       }
     },
     {
@@ -1941,14 +2036,6 @@
         "prompt": "0.0000001",
         "completion": "0.0000003",
         "input_cache_read": "0.0000001"
-      }
-    },
-    {
-      "id": "z-ai/glm-4.5",
-      "pricing": {
-        "prompt": "0.0000006",
-        "completion": "0.0000022",
-        "input_cache_read": "0.00000011"
       }
     },
     {
@@ -1990,59 +2077,6 @@
       }
     },
     {
-      "id": "moonshotai/kimi-k2",
-      "pricing": {
-        "prompt": "0.00000057",
-        "completion": "0.0000023"
-      }
-    },
-    {
-      "id": "google/gemini-2.5-flash",
-      "pricing": {
-        "prompt": "0.0000003",
-        "completion": "0.0000025",
-        "image": "0.0000003",
-        "audio": "0.000001",
-        "input_audio_cache": "0.0000001",
-        "web_search": "0.014",
-        "internal_reasoning": "0.0000025",
-        "input_cache_read": "0.00000003",
-        "input_cache_write": "0.0000000833333333333333"
-      }
-    },
-    {
-      "id": "google/gemini-2.5-pro",
-      "pricing": {
-        "prompt": "0.00000125",
-        "completion": "0.00001",
-        "image": "0.00000125",
-        "audio": "0.00000125",
-        "input_audio_cache": "0.000000125",
-        "web_search": "0.014",
-        "internal_reasoning": "0.00001",
-        "input_cache_read": "0.000000125",
-        "input_cache_write": "0.000000375",
-        "overrides": [
-          {
-            "min_prompt_tokens": 200000,
-            "prompt": "0.0000025",
-            "completion": "0.000015",
-            "audio": "0.0000025",
-            "input_audio_cache": "0.00000025",
-            "input_cache_read": "0.00000025"
-          }
-        ]
-      }
-    },
-    {
-      "id": "openai/o3-pro",
-      "pricing": {
-        "prompt": "0.00002",
-        "completion": "0.00008",
-        "web_search": "0.01"
-      }
-    },
-    {
       "id": "google/gemini-2.5-pro-preview",
       "pricing": {
         "prompt": "0.00000125",
@@ -2069,8 +2103,9 @@
     {
       "id": "deepseek/deepseek-r1-0528",
       "pricing": {
-        "prompt": "0.000000571",
-        "completion": "0.000002286"
+        "prompt": "0.0000005",
+        "completion": "0.00000215",
+        "input_cache_read": "0.00000035"
       }
     },
     {
@@ -2092,15 +2127,6 @@
       "pricing": {
         "prompt": "0.00000008",
         "completion": "0.00000028"
-      }
-    },
-    {
-      "id": "openai/o3",
-      "pricing": {
-        "prompt": "0.000002",
-        "completion": "0.000008",
-        "web_search": "0.01",
-        "input_cache_read": "0.0000005"
       }
     },
     {
@@ -2126,7 +2152,6 @@
       "pricing": {
         "prompt": "0.0000001",
         "completion": "0.0000004",
-        "web_search": "0.01",
         "input_cache_read": "0.00000003"
       }
     },
@@ -2258,27 +2283,6 @@
       "pricing": {
         "prompt": "0.000005",
         "completion": "0.000015"
-      }
-    },
-    {
-      "id": "openai/gpt-3.5-turbo-0613",
-      "pricing": {
-        "prompt": "0.000001",
-        "completion": "0.000002"
-      }
-    },
-    {
-      "id": "openai/gpt-3.5-turbo-16k",
-      "pricing": {
-        "prompt": "0.000003",
-        "completion": "0.000004"
-      }
-    },
-    {
-      "id": "openai/gpt-4",
-      "pricing": {
-        "prompt": "0.00003",
-        "completion": "0.00006"
       }
     }
   ],

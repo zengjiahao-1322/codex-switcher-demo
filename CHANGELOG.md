@@ -1,3 +1,10 @@
+# 0.1.7-rc.7 — 用量扫描、桌面端识别与运行时缓存修复（2026-12-23）
+
+- 用量增量扫描在 `files.state` 记录游标前 64 字节 SHA-256 锚点，文件被原地改写时自动清旧行并从偏移 0 重扫，修复 `expected value at line 1 column 1` 报错。
+- 修复三层 `ChatGPT.exe -> ChatGPT.exe -> codex.exe` 进程树导致根进程去重失效与 `reopen` 匹配遗漏；Windows 读取进程 PEB 环境变量按 `EnvironmentSize` 限量读取；桌面端预检查拒绝时记录 `switch.rejected` 日志。
+- 新增 `desktop_runtime` 模块：在 macOS 及非 MSIX 环境下，桌面端停止后按身份原子交换 `~/.cache/codex-runtimes/codex-primary-runtime` 与同级 `.switcher-cache/<bundleVersion>`，消除账号间反复重下运行环境；跳过 Windows MSIX 模式，卸载（不保留数据）和 `--cli cleanup` 清理缓存。
+- 删除 `rust-compile.yml` 中两处无效的空 `env:` 块。
+
 # 0.1.7-rc.6 — 用量上限重置（2026-11-28）
 
 - 官方账号额度显示可用的重置次数和每次的过期时间（Codex 0.167 的 `account/rateLimits/read`）。
