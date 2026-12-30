@@ -1,3 +1,11 @@
+# 0.1.8-rc.1 — 同账号 Business 多工作区席位支持（2026-12-30）
+
+- 订阅核对接口（`/backend-api/accounts/check/v4-2023-04-27`）解析当前工作区名称、类型、套餐及同账号其他未停用工作区席位；无账单到期日期的席位也能完整保留工作区信息，缺失 `account_ordering` 时按 `accountId` 去重。
+- 账号列表、来源卡片、搜索与状态摘要展示工作区名称及 Business / Enterprise / Edu 套餐标签；同邮箱存在多个席位时自动用 `邮箱 · 工作区` 区分默认标签，保留用户手动重命名。
+- 同一账号下检测到其他工作区席位时，已收录的席位可直接一键切换，未收录的席位可通过 `accountLogin` 定向工作区登录（临时配置写入 `forced_chatgpt_workspace_id` 并校验回调 `account_id`）独立加入账号库。
+- 修复在 Codex 桌面端内切换工作区复用同一 `refresh_token` 导致的互相顶号问题：共享会话的兄弟席位按同组保护（当前登录 / SSH 远端占用不抢刷、到期续期每组每轮仅刷一次、额度查询与重置按组暂缓），并在 `capture`、`prepare`、`renewed` 与 SSH `merge_auth` 轮换后同步更新同组 `refresh_token` 与 `last_refresh`（不覆盖各席位自身的 `access_token` / `id_token`）。
+- 官方诊断日志补充 8 位脱敏 `accountId`；刷新内置 OpenRouter 价格快照。
+
 # 0.1.7-rc.7 — 用量扫描、桌面端识别与运行时缓存修复（2026-12-23）
 
 - 用量增量扫描在 `files.state` 记录游标前 64 字节 SHA-256 锚点，文件被原地改写时自动清旧行并从偏移 0 重扫，修复 `expected value at line 1 column 1` 报错。
