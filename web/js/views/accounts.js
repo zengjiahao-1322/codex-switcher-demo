@@ -259,7 +259,14 @@ const PLAN_NAMES = {
   prolite: 'Pro 100',
   pro: 'Pro 200',
   promax: 'Pro 500',
+  team: 'Business',
+  business: 'Business',
+  enterprise: 'Enterprise',
+  edu: 'Edu',
 };
+export const workspaceName = (ws) =>
+  ws?.name || (ws?.structure === 'personal' ? '个人空间' : 'Business 工作区');
+const workspacePlan = (plan) => PLAN_NAMES[plan] || plan || '';
 const STATUS_LABELS = {
   free: '免费至',
   discounted: '优惠至',
@@ -306,6 +313,8 @@ export function accountFacts(a) {
     facts.append(dt, dd);
   };
   fact('套餐', accountPlan(a));
+  if (a.workspaceName || a.structure === 'workspace')
+    fact('工作区', a.workspaceName || 'Business 工作区');
   const status = liveStatus(a);
   if (status) {
     fact('会员状态', statusText(status));
@@ -366,6 +375,38 @@ function renewButton(a) {
     accountStatus,
   );
 }
+function workspaceSeats(a, disabled) {
+  const list = a.workspaces || [];
+  if (!list.length) return null;
+  const box = document.createElement('div');
+  box.className = 'workspace-seats';
+  const title = document.createElement('small');
+  title.textContent = '同账号其他席位';
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  for (const ws of list) {
+    const name = workspaceName(ws);
+    const plan = workspacePlan(ws.plan);
+    const label = ws.savedId
+      ? '切到「' + name + '」'
+      : '添加席位「' + name + (plan ? ' · ' + plan : '') + '」';
+    const button = rowButton(
+      label,
+      async () => {
+        if (ws.savedId) {
+          chooseSource('account:' + ws.savedId);
+          return;
+        }
+        await beginLogin(null, ws);
+      },
+      accountStatus,
+    );
+    button.disabled = disabled;
+    actions.append(button);
+  }
+  box.append(title, actions);
+  return box;
+}
 export function renderSelectedQuota() {
   const a = selectedAccount(),
     box = $('official-quota');
@@ -373,6 +414,11 @@ export function renderSelectedQuota() {
   box.replaceChildren();
   if (a) {
     box.append(accountFacts(a), quotaNode(a.quota));
+    const seats = workspaceSeats(
+      a,
+      switchPending() || ['starting', 'waiting'].includes(accountData?.login?.status),
+    );
+    if (seats) box.append(seats);
     if (a.quota?.errorKind === 'auth_invalid')
       box.append(rowButton('重新登录', () => beginLogin(a.id), accountStatus));
     const busy = quotaRefreshing.has(a.id),
@@ -421,6 +467,10 @@ function resetButton(a) {
 const ACCOUNT_INFO = [
   'email',
   'plan',
+  'workspaceName',
+  'structure',
+  'workspaces',
+  'sharedSession',
   'subscriptionUntil',
   'subscriptionCheckedAt',
   'refreshedAt',
@@ -482,6 +532,8 @@ export function renderAccounts() {
     const info = document.createElement('div');
     info.className = 'account-info';
     info.append(document.createTextNode(a.label), tag(accountPlan(a)));
+    if (a.workspaceName && !a.label.includes(a.workspaceName))
+      info.append(tag(a.workspaceName, 'muted'));
     // 本机 Codex 的 auth.json 保存的是这个账号：用 API 时它不算“正在使用”，但刷新时会被重新收录，所以不能移除。
     const local = a.current && !state?.current.official;
     if (a.current && state?.current.official)
@@ -497,6 +549,11 @@ export function renderAccounts() {
     const acts = document.createElement('div');
     acts.className = 'actions';
     info.append(quotaNode(a.quota, true));
+    const seats = workspaceSeats(
+      a,
+      switching || ['starting', 'waiting'].includes(data.login?.status),
+    );
+    if (seats) info.append(seats);
     const quotaButton = rowButton(
       quotaRefreshing.has(a.id) ? '正在读取…' : '刷新额度',
       () => refreshQuota(a.id),
@@ -623,9 +680,20 @@ export function watchAccounts() {
       1500,
     );
 }
-export async function beginLogin(id) {
-  accountStatus(id ? '正在准备重新登录…' : '正在打开官方登录…');
-  const login = await api('accountLogin', id ? { id } : {});
+export async function beginLogin(id, workspace = null) {
+  accountStatus(
+    id
+      ? '正在准备重新登录…'
+      : workspace
+        ? '正在打开「' + workspaceName(workspace) + '」工作区登录…'
+        : '正在打开官方登录…',
+  );
+  const body = id
+    ? { id }
+    : workspace
+      ? { workspaceId: workspace.accountId, workspaceName: workspaceName(workspace).slice(0, 80) }
+      : {};
+  const login = await api('accountLogin', body);
   showTab('accounts');
   $('login-panel').hidden = false;
   $('login-message').textContent = login.message;

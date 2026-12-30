@@ -114,6 +114,67 @@ test('官方登录HTTP：新账号完成只写入账号库、保留当前登录�
   assert.equal(fs.readFileSync(path.join(f.home, 'config.toml'), 'utf8'), config);
   assert.equal(JSON.stringify(status).includes(added.tokens.refresh_token), false);
 });
+test('工作区定向登录：限制临时配置、核对回调席位、按用户关联并保留自定义标签', async (t) => {
+  const f = await officialFixture(t, { live: auth('alice') });
+  const personal = accountId('alice'), workspaceId = 'biz_team-2026', team = accountId('alice', workspaceId);
+  await accounts(f);
+  for (const input of [
+    { workspaceId: 'x"\n[bad]' }, { workspaceId: 'x'.repeat(129) }, { workspaceId: 123 },
+    { workspaceId, id: personal }, { workspaceId, workspaceName: '名'.repeat(81) },
+  ]) await api(f, 'accountLogin', input, 400);
+  assert.equal(f.rpc().length, 0);
+  const quota = {
+    workspace: { name: '个人空间', structure: 'personal' },
+    workspaces: [
+      { accountId: 'workspace-alice' },
+      { accountId: workspaceId, name: '研发部' },
+      { accountId: 'other-seat' },
+    ],
+  };
+  fs.writeFileSync(path.join(f.bridge, 'accounts', personal, 'quota.json'), JSON.stringify(quota));
+  const login = (value, name) => {
+    f.update((s) => {
+      s.methods['account/login/start'].notifications = [{
+        method: 'account/login/completed', params: { loginId: 'fixture-login', success: true }, auth: value,
+      }];
+    });
+    return api(f, 'accountLogin', { workspaceId, workspaceName: name });
+  };
+  const wrong = await login(auth('alice', { workspace: 'wrong' }));
+  assert.match(wrong.message, /「biz_team」/);
+  const home = f.rpc().find((r) => r.method === 'account/login/start').home;
+  const config = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
+  assert.match(config.split('[features]')[0], /^forced_chatgpt_workspace_id = "biz_team-2026"$/m);
+  const refused = await until(() => accounts(f), (s) => s.login.status === 'error');
+  assert.match(refused.login.message, /登录的工作区与所选席位不一致，未保存/);
+  assert.equal(refused.items.length, 1);
+  const added = auth('alice', { workspace: workspaceId });
+  added.tokens.refresh_token = 'fixture-independent';
+  assert.match((await login(added, ' 研发部 ')).message, /「研发部」工作区登录/);
+  const done = await until(() => accounts(f), (s) => s.login.status === 'done');
+  const me = done.items.find((r) => r.id === personal);
+  assert.equal(me.workspaceName, '个人空间');
+  assert.equal(me.structure, 'personal');
+  assert.equal(me.label, 'alice@example.test · 个人');
+  assert.equal(me.sharedSession, false);
+  assert.equal(done.items.find((r) => r.id === team).label, 'alice@example.test · 研发部');
+  await api(f, 'accountRename', { id: team, label: '手动命名' });
+  fs.writeFileSync(path.join(f.bridge, 'accounts', team, 'quota.json'),
+    JSON.stringify({ workspace: { name: '研发部', structure: 'workspace' } }));
+  const other = auth('bob', { workspace: 'other-seat' });
+  other.tokens.id_token = added.tokens.id_token; // Same email, different user in the access token.
+  fs.writeFileSync(path.join(f.home, 'auth.json'), JSON.stringify(other));
+  const status = await accounts(f);
+  assert.deepEqual(status.items.find((r) => r.id === personal).workspaces, [
+    { accountId: workspaceId, name: '研发部', savedId: team },
+    { accountId: 'other-seat', savedId: null },
+  ]);
+  assert.equal(status.items.find((r) => r.id === team).label, '手动命名');
+  assert.doesNotMatch(JSON.stringify(status), /fixture-independent|fixture-refresh|access_token/);
+  const log = fs.readFileSync(path.join(f.bridge, 'logs', 'switcher.log'), 'utf8');
+  assert.match(log, /"accountId":"biz_team"/);
+  assert.doesNotMatch(log, /biz_team-2026|fixture-independent/);
+});
 test('官方额度HTTP：真实RPC参数、持久缓存、独立目录且不刷新live', async (t) => {
   const live = auth('alice'),
     f = await officialFixture(t, { live });
@@ -481,6 +542,66 @@ test('官方额度HTTP：当前过期及无exp旧登录暂缓、非当前过期�
   assert.deepEqual(f.rpc().find((c) => c.method === 'account/read').params, {
     refreshToken: false,
   });
+});
+
+test('共享会话：当前和 SSH 席位保护同组，空闲后每轮仅刷新一次并同步到另一席位', async (t) => {
+  const personal = accountId('alice'), team = accountId('alice', 'biz-shared');
+  const f = await officialFixture(t, { live: auth('alice') });
+  await accounts(f);
+  const live = path.join(f.home, 'auth.json');
+  const business = auth('alice', { workspace: 'biz-shared', exp: 1, plan: 'team' });
+  fs.writeFileSync(live, JSON.stringify(business));
+  const me = (await accounts(f)).items.find((r) => r.id === personal);
+  assert.equal(me.sharedSession, true);
+  assert.equal(me.renewal.state, 'codex');
+  assert.equal((await api(f, 'accountQuota', { id: personal })).items[0].status, 'deferred');
+  assert.match((await api(f, 'accountQuotaReset', { id: personal }, 400)).error, /暂不重置/);
+  fs.unlinkSync(live);
+  const client = path.join(f.bridge, 'clients', 'workspace.json');
+  fs.mkdirSync(path.dirname(client), { recursive: true });
+  fs.writeFileSync(client, JSON.stringify({
+    id: 'workspace-window', seenAt: Date.now(), authority: 'ssh-remote+fixture', remoteType: 'ssh-remote',
+    remoteAgent: { account: { id: team }, codexHome: '/srv/.codex' },
+  }));
+  assert.match((await api(f, 'accountRenew', { id: personal }, 400)).error, /SSH/);
+  assert.deepEqual(f.rpc(), []);
+  fs.unlinkSync(client);
+  const store = (method, id) => algorithm(t, {
+    op: 'accountStore', home: f.home, bridge: f.bridge, method, id,
+  }, f.environment);
+  const rotated = auth('alice', { refreshed: '2030-01-01T00:00:00Z' });
+  rotated.tokens.refresh_token = 'fixture-rotated';
+  f.update((s) => { s.methods['account/read'].auth = rotated; });
+  store('renewDue');
+  const saved = (id) => JSON.parse(fs.readFileSync(path.join(f.bridge, 'accounts', id, 'auth.json')));
+  assert.equal(f.rpc().filter((r) => r.method === 'account/read').length, 1);
+  assert.deepEqual(saved(team), {
+    ...business, last_refresh: rotated.last_refresh,
+    tokens: { ...business.tokens, refresh_token: rotated.tokens.refresh_token },
+  });
+  const prepared = auth('alice', { workspace: 'biz-shared', refreshed: '2030-01-02T00:00:00Z' });
+  prepared.tokens.refresh_token = 'fixture-prepared';
+  f.update((s) => { s.methods['account/read'].auth = prepared; });
+  assert.deepEqual(store('prepare', team), { id: team });
+  assert.deepEqual(saved(personal), {
+    ...rotated, last_refresh: prepared.last_refresh,
+    tokens: { ...rotated.tokens, refresh_token: prepared.tokens.refresh_token },
+  });
+  const remote = auth('alice', { workspace: 'biz-shared', refreshed: '2030-01-03T00:00:00Z' });
+  remote.tokens.refresh_token = 'fixture-remote-rotation';
+  algorithm(t, {
+    op: 'accountStore', home: f.home, bridge: f.bridge, method: 'merge', auth: remote,
+  }, f.environment);
+  assert.deepEqual(saved(personal), {
+    ...rotated, last_refresh: remote.last_refresh,
+    tokens: { ...rotated.tokens, refresh_token: remote.tokens.refresh_token },
+  });
+  const log = fs.readFileSync(path.join(f.bridge, 'logs', 'switcher.log'), 'utf8');
+  assert.doesNotMatch(log, /fixture-(?:refresh|rotated|prepared|remote-rotation)|workspace-alice|biz-shared/);
+  for (const event of ['official.renew', 'official.quotaReset']) {
+    const row = log.trim().split(/\r?\n/).map(JSON.parse).find((r) => r.event === event);
+    assert.equal(row.accountId, 'workspac');
+  }
 });
 
 test('官方账号后台续期：到期前两天刷新凭证并记录成功', async (t) => {

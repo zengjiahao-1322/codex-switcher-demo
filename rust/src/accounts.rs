@@ -2,7 +2,7 @@
 use crate::{instance::write_json, official_session::Session, server::App};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs, io, path::Path, sync::Arc};
+use std::{collections::HashSet, fs, io, path::Path, sync::Arc};
 use tokio::sync::{Mutex, Semaphore, watch};
 
 type QuotaResult = Option<Result<Value, String>>;
@@ -35,6 +35,7 @@ impl Default for Runtime {
 struct Login {
     value: std::sync::Mutex<Value>,
     session: Option<Arc<Session>>,
+    short_account_id: String,
 }
 pub const ACTIONS: &[&str] = &[
     "accounts",
@@ -70,7 +71,17 @@ fn timestamp(value: &Value) -> i128 {
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
+fn short_account_id(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+fn account_key(account_id: &str, user: &str) -> String {
+    let hash = Sha256::digest(format!("{account_id}\0{user}"));
+    format!("{hash:x}")[..20].to_owned()
+}
 pub fn identity(auth: &Value) -> Option<Value> {
+    identity_with_user(auth).map(|(info, _)| info)
+}
+fn identity_with_user(auth: &Value) -> Option<(Value, String)> {
     let tokens = &auth["tokens"];
     if text(&tokens["access_token"]).is_empty() || text(&tokens["account_id"]).is_empty() {
         return None;
@@ -91,16 +102,13 @@ pub fn identity(auth: &Value) -> Option<Value> {
     .find(|v| !text(v).is_empty())
     .map(text)
     .unwrap_or("");
-    let hash = format!(
-        "{:x}",
-        Sha256::digest(format!("{}\0{user}", text(&tokens["account_id"])))
-    );
     let email = id
         .get("email")
         .unwrap_or(&access["https://api.openai.com/profile"]["email"]);
-    Some(
-        json!({"id":&hash[..20],"accountId":tokens["account_id"],"email":email.as_str().unwrap_or(""),"plan":a["chatgpt_plan_type"].as_str().unwrap_or("unknown"),"subscriptionUntil":subscription["chatgpt_subscription_active_until"],"subscriptionCheckedAt":subscription["chatgpt_subscription_last_checked"]}),
-    )
+    Some((
+        json!({"id":account_key(text(&tokens["account_id"]), user),"accountId":tokens["account_id"],"email":email.as_str().unwrap_or(""),"plan":a["chatgpt_plan_type"].as_str().unwrap_or("unknown"),"subscriptionUntil":subscription["chatgpt_subscription_active_until"],"subscriptionCheckedAt":subscription["chatgpt_subscription_last_checked"]}),
+        user.to_owned(),
+    ))
 }
 fn rows(app: &App) -> io::Result<Vec<Value>> {
     Ok(read(&app.bridge.join("accounts/index.json"), json!([]))?
@@ -114,6 +122,41 @@ fn auth(app: &App, id: &str) -> io::Result<Value> {
         Value::Null,
     )
 }
+fn refresh_token(value: &Value) -> &str {
+    text(&value["tokens"]["refresh_token"])
+}
+fn shared_session(a: &Value, b: &Value) -> bool {
+    !refresh_token(a).is_empty() && refresh_token(a) == refresh_token(b)
+}
+// Workspace switches can reuse a rotating refresh token. The access and ID tokens
+// still belong to one workspace and must never follow the rotation to another.
+fn sync_shared_refresh(
+    app: &App,
+    source_id: &str,
+    old_refresh: &str,
+    new_auth: &Value,
+) -> io::Result<()> {
+    let new_refresh = refresh_token(new_auth);
+    if old_refresh.is_empty() || new_refresh.is_empty() || old_refresh == new_refresh {
+        return Ok(());
+    }
+    for row in rows(app)? {
+        let id = text(&row["id"]);
+        if id == source_id {
+            continue;
+        }
+        let mut sibling = auth(app, id)?;
+        if refresh_token(&sibling) == old_refresh {
+            sibling["tokens"]["refresh_token"] = json!(new_refresh);
+            sibling["last_refresh"] = new_auth["last_refresh"].clone();
+            write_json(
+                &app.bridge.join("accounts").join(id).join("auth.json"),
+                &sibling,
+            )?;
+        }
+    }
+    Ok(())
+}
 pub fn saved_auth(bridge: &std::path::Path, id: &str) -> io::Result<Value> {
     if !known(bridge, id)? {
         return Err(io::Error::other("账号不存在，请重新选择"));
@@ -123,12 +166,71 @@ pub fn saved_auth(bridge: &std::path::Path, id: &str) -> io::Result<Value> {
         Value::Null,
     )
 }
-fn remember(app: &App, value: &Value, pending: bool) -> io::Result<Value> {
+fn workspace_name(workspace: &Value) -> Option<&str> {
+    workspace["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+fn saved_quota(app: &App, id: &str) -> io::Result<Value> {
+    read(
+        &app.bridge.join("accounts").join(id).join("quota.json"),
+        Value::Null,
+    )
+}
+fn distinguish_labels(
+    app: &App,
+    items: &mut [Value],
+    email: &str,
+    new_workspace: Option<(&str, &str)>,
+) -> io::Result<bool> {
+    if email.is_empty() || items.iter().filter(|r| r["email"] == email).count() < 2 {
+        return Ok(false);
+    }
+    let mut changed = false;
+    for row in items
+        .iter_mut()
+        .filter(|r| r["email"] == email && r["label"] == email)
+    {
+        let id = text(&row["id"]);
+        let quota;
+        let suffix = if let Some((_, name)) = new_workspace.filter(|(new_id, _)| *new_id == id) {
+            if name == "个人空间" {
+                "个人"
+            } else {
+                name
+            }
+        } else {
+            quota = saved_quota(app, id)?;
+            let workspace = &quota["workspace"];
+            if workspace["structure"] == "personal" {
+                "个人"
+            } else if let Some(name) = workspace_name(workspace) {
+                name
+            } else {
+                continue;
+            }
+        };
+        row["label"] = json!(format!("{email} · {suffix}"));
+        changed = true;
+    }
+    Ok(changed)
+}
+fn remember(
+    app: &App,
+    value: &Value,
+    pending: bool,
+    login_name: Option<&str>,
+) -> io::Result<Value> {
     let mut info =
         identity(value).ok_or_else(|| io::Error::other("登录成功但未读到官方账号，请重试"))?;
     let id = text(&info["id"]).to_owned();
     let mut items = rows(app)?;
-    let old = items.iter().find(|r| r["id"] == id);
+    let index = items
+        .iter()
+        .position(|r| r["id"] == id)
+        .unwrap_or(items.len());
+    let old = items.get(index);
     let saved = auth(app, &id)?;
     if let Some(old) = old
         && timestamp(&saved["last_refresh"]) > timestamp(&value["last_refresh"])
@@ -149,17 +251,26 @@ fn remember(app: &App, value: &Value, pending: bool) -> io::Result<Value> {
     info["label"] = json!(label);
     info["savedAt"] = json!(now());
     info["pendingLogin"] = json!(pending);
-    if let Some(row) = items.iter_mut().find(|r| r["id"] == id) {
-        *row = info.clone();
+    let new_workspace = login_name
+        .filter(|_| old.is_none())
+        .map(|name| (id.as_str(), name));
+    let email = text(&info["email"]).to_owned();
+    if let Some(row) = items.get_mut(index) {
+        *row = info;
     } else {
-        items.push(info.clone());
+        items.push(info);
     }
+    distinguish_labels(app, &mut items, &email, new_workspace)?;
     write_json(
         &app.bridge.join("accounts").join(&id).join("auth.json"),
         value,
     )?;
-    write_json(&app.bridge.join("accounts/index.json"), &json!(items))?;
-    Ok(info)
+    let saved = items[index].clone();
+    write_json(
+        &app.bridge.join("accounts/index.json"),
+        &Value::Array(items),
+    )?;
+    Ok(saved)
 }
 pub fn known(bridge: &Path, id: &str) -> io::Result<bool> {
     Ok(read(&bridge.join("accounts/index.json"), json!([]))?
@@ -198,7 +309,7 @@ pub async fn apply_saved(
         credentials.auth = Value::Null;
         credentials.notice = Value::Null;
     }
-    let row = remember(app, &auth, false)?;
+    let row = remember(app, &auth, false, None)?;
     match fs::remove_file(app.bridge.join("current.json")) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -222,11 +333,29 @@ fn current(app: &App) -> io::Result<Value> {
     }
     read(&app.codex_home().join("auth.json"), Value::Null)
 }
-fn owner_id(app: &App) -> io::Result<Value> {
-    if app.bridge.join("current.json").exists() {
-        return Ok(Value::Null);
+struct Sessions {
+    saved: Vec<(Value, Value)>,
+    current_id: Value,
+    live: Value,
+    codex_active: bool,
+    remote: Vec<Value>,
+}
+impl Sessions {
+    fn load(app: &App) -> io::Result<Self> {
+        let mut saved = Vec::new();
+        for row in rows(app)? {
+            let value = auth(app, text(&row["id"]))?;
+            saved.push((row, value));
+        }
+        let live = current(app)?;
+        Ok(Self {
+            saved,
+            current_id: identity(&live).unwrap_or(Value::Null)["id"].clone(),
+            live,
+            codex_active: !app.bridge.join("current.json").exists(),
+            remote: crate::remote::server_accounts(&app.bridge)?,
+        })
     }
-    Ok(identity(&current(app)?).unwrap_or(Value::Null)["id"].clone())
 }
 pub async fn sync_current(app: &App, force: bool) -> io::Result<()> {
     if !cfg!(target_os = "macos") {
@@ -304,26 +433,51 @@ pub fn capture(app: &App) -> io::Result<()> {
     {
         return Ok(());
     }
-    if auth(app, id)? == value {
+    let saved = auth(app, id)?;
+    if saved == value || timestamp(&saved["last_refresh"]) > timestamp(&value["last_refresh"]) {
         return Ok(());
     }
-    remember(app, &value, false)?;
-    Ok(())
+    remember(app, &value, false, None)?;
+    sync_shared_refresh(app, id, refresh_token(&saved), &value)
 }
 async fn status(app: &App) -> io::Result<Value> {
     capture(app)?;
-    let current_id = identity(&current(app)?).unwrap_or(Value::Null)["id"].clone();
-    let owner = owner_id(app)?;
-    let used = crate::remote::server_accounts(&app.bridge)?;
-    let mut items = rows(app)?;
-    for row in &mut items {
+    let sessions = Sessions::load(app)?;
+    let mut items = Vec::with_capacity(sessions.saved.len());
+    for (info, auth) in &sessions.saved {
+        let mut row = info.clone();
         let id = text(&row["id"]);
-        let auth = auth(app, id)?;
-        let latest = identity(&auth).unwrap_or(Value::Null);
-        let quota = read(
-            &app.bridge.join("accounts").join(id).join("quota.json"),
-            Value::Null,
-        )?;
+        let (latest, user) = identity_with_user(auth).unwrap_or_default();
+        let quota = saved_quota(app, id)?;
+        row["workspaceName"] = json!(workspace_name(&quota["workspace"]));
+        row["structure"] = json!(
+            quota["workspace"]["structure"]
+                .as_str()
+                .filter(|s| matches!(*s, "personal" | "workspace"))
+        );
+        let mut workspaces = Vec::new();
+        for ws in quota["workspaces"].as_array().into_iter().flatten() {
+            if ws["accountId"] == row["accountId"] {
+                continue;
+            }
+            let mut sibling = ws.clone();
+            let key = account_key(text(&ws["accountId"]), &user);
+            sibling["savedId"] = sessions
+                .saved
+                .iter()
+                .find(|(r, _)| {
+                    !user.is_empty() && r["id"] == key && r["accountId"] == ws["accountId"]
+                })
+                .map_or(Value::Null, |(r, _)| r["id"].clone());
+            workspaces.push(sibling);
+        }
+        row["workspaces"] = Value::Array(workspaces);
+        row["sharedSession"] = json!(
+            sessions
+                .saved
+                .iter()
+                .any(|(r, other)| { r["id"] != row["id"] && shared_session(auth, other) })
+        );
         row["plan"] = latest.get("plan").cloned().unwrap_or(json!("unknown"));
         for field in ["subscriptionUntil", "subscriptionCheckedAt"] {
             row[field] = quota
@@ -333,9 +487,10 @@ async fn status(app: &App) -> io::Result<Value> {
                 .clone();
         }
         row["refreshedAt"] = auth["last_refresh"].clone();
-        row["current"] = json!(row["id"] == current_id);
+        row["current"] = json!(row["id"] == sessions.current_id);
+        row["renewal"] = renewal(&row, auth, &quota, &sessions)?;
         row["quota"] = quota;
-        row["renewal"] = renewal(app, row, &owner, &used)?;
+        items.push(row);
     }
     let login = app
         .accounts
@@ -397,7 +552,7 @@ async fn finish(
         let _ = crate::diagnostics::log(
             &app.bridge,
             "official.error",
-            json!({"op":"login","account":account,"kind":error.as_ref().map_or("service_error",|e|e.kind),"code":error.as_ref().map(|e|e.code.clone()),"message":value["message"]}),
+            json!({"op":"login","account":account,"accountId":login.short_account_id,"kind":error.as_ref().map_or("service_error",|e|e.kind),"code":error.as_ref().map(|e|e.code.clone()),"message":value["message"]}),
         );
     }
     if let Some(session) = &login.session {
@@ -414,29 +569,61 @@ async fn start_login(app: Arc<App>, input: &Value) -> io::Result<Value> {
         return Err(io::Error::other("请先完成或取消当前登录"));
     }
     let id = text(&input["id"]).to_owned();
+    let workspace_id = match input.get("workspaceId") {
+        None => None,
+        Some(Value::String(ws)) if ws.is_empty() => None,
+        Some(Value::String(ws))
+            if ws.len() <= 128
+                && ws
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) =>
+        {
+            Some(ws.clone())
+        }
+        _ => return Err(io::Error::other("工作区 ID 格式不正确")),
+    };
+    if workspace_id.is_some() && !id.is_empty() {
+        return Err(io::Error::other("重新登录已有账号时不能另选工作区"));
+    }
+    if let Some(name) = input.get("workspaceName")
+        && !name.as_str().is_some_and(|s| s.chars().count() <= 80)
+    {
+        return Err(io::Error::other("工作区名称须为不超过 80 个字符的字符串"));
+    }
+    let workspace_name = text(&input["workspaceName"]).trim().to_owned();
     let target = rows(&app)?.into_iter().find(|r| r["id"] == id);
     if !id.is_empty() && target.is_none() {
         return Err(io::Error::other("账号不存在"));
     }
+    let account_id = short_account_id(
+        workspace_id
+            .as_deref()
+            .unwrap_or_else(|| text(&target.as_ref().unwrap_or(&Value::Null)["accountId"])),
+    );
     let random = crate::platform::random_bytes()?;
     let unique = random[..16]
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     let home = app.bridge.join("accounts/login").join(unique);
-    let (session, mut notifications) = match Session::open(&app.bridge, &home) {
+    let (session, mut notifications) = match Session::open_with_workspace(
+        &app.bridge,
+        &home,
+        workspace_id.as_deref(),
+    ) {
         Ok(session) => session,
         Err(e) => {
             let _ = crate::diagnostics::log(
                 &app.bridge,
                 "official.error",
-                json!({"op":"login","account":target.as_ref().unwrap_or(&Value::Null)["email"],"kind":e.kind,"code":e.code,"message":e.message}),
+                json!({"op":"login","account":target.as_ref().unwrap_or(&Value::Null)["email"],"accountId":account_id,"kind":e.kind,"code":e.code,"message":e.message}),
             );
             *app.accounts.login.lock().await = Some(Arc::new(Login {
                 value: std::sync::Mutex::new(
                     json!({"status":"error","targetId":input["id"],"message":e.message}),
                 ),
                 session: None,
+                short_account_id: account_id,
             }));
             return Err(io::Error::other(e.message));
         }
@@ -446,6 +633,7 @@ async fn start_login(app: Arc<App>, input: &Value) -> io::Result<Value> {
             json!({"status":"starting","targetId":if id.is_empty(){Value::Null}else{json!(id)}}),
         ),
         session: Some(session.clone()),
+        short_account_id: account_id,
     });
     *app.accounts.login.lock().await = Some(login.clone());
     let result = async {
@@ -476,7 +664,14 @@ async fn start_login(app: Arc<App>, input: &Value) -> io::Result<Value> {
         value["status"] = json!("waiting");
         value["loginId"] = result["loginId"].clone();
         value["authUrl"] = result["authUrl"].clone();
-        value["message"] = json!(if id.is_empty() {
+        value["message"] = json!(if workspace_id.is_some() {
+            let display_name = if workspace_name.is_empty() {
+                &login.short_account_id
+            } else {
+                &workspace_name
+            };
+            format!("请在官方页面完成「{display_name}」工作区登录，完成后会自动加入列表。")
+        } else if id.is_empty() {
             "请在官方页面登录要添加的账号，完成后会自动加入列表。".to_owned()
         } else {
             format!(
@@ -510,6 +705,13 @@ async fn start_login(app: Arc<App>, input: &Value) -> io::Result<Value> {
             } else {
                 let save = (|| -> io::Result<Value> {
                     let value = read(&home.join("auth.json"), Value::Null)?;
+                    if let Some(ws) = workspace_id.as_deref()
+                        && value["tokens"]["account_id"] != ws
+                    {
+                        return Err(io::Error::other(
+                            "登录的工作区与所选席位不一致，未保存，请重新选择正确工作区",
+                        ));
+                    }
                     let info = identity(&value)
                         .ok_or_else(|| io::Error::other("登录成功但未读到官方账号，请重试"))?;
                     if !id.is_empty() && info["id"] != id {
@@ -518,7 +720,9 @@ async fn start_login(app: Arc<App>, input: &Value) -> io::Result<Value> {
                         ));
                     }
                     let pending = identity(&current(&app)?).is_some_and(|v| v["id"] == info["id"]);
-                    let row = remember(&app, &value, pending)?;
+                    let name = (workspace_id.is_some() && !workspace_name.is_empty())
+                        .then_some(workspace_name.as_str());
+                    let row = remember(&app, &value, pending, name)?;
                     fs::remove_file(home.join("auth.json"))?;
                     match fs::remove_file(
                         app.bridge
@@ -686,7 +890,10 @@ pub async fn prepare(app: &App, id: &str) -> Result<Value, crate::official_sessi
             return Err(io_failure(io::Error::other("返回的账号与所选账号不一致")));
         }
         let _guard = app.accounts.mutation.lock().await;
-        remember(app, &refreshed, row["pendingLogin"] == true).map_err(io_failure)
+        let saved =
+            remember(app, &refreshed, row["pendingLogin"] == true, None).map_err(io_failure)?;
+        sync_shared_refresh(app, id, refresh_token(&value), &refreshed).map_err(io_failure)?;
+        Ok(saved)
     }
     .await;
     if let Some(session) = &session {
@@ -707,7 +914,7 @@ pub async fn prepare(app: &App, id: &str) -> Result<Value, crate::official_sessi
         let _ = crate::diagnostics::log(
             &app.bridge,
             "official.error",
-            json!({"op":"prepare","account":identity(&value).unwrap_or(Value::Null)["email"],"kind":e.kind,"code":e.code,"message":e.message,"refreshError":refresh_error}),
+            json!({"op":"prepare","account":identity(&value).unwrap_or(Value::Null)["email"],"accountId":short_account_id(text(&value["tokens"]["account_id"])),"kind":e.kind,"code":e.code,"message":e.message,"refreshError":refresh_error}),
         );
     }
     result.map_err(|mut e| {
@@ -727,13 +934,14 @@ pub async fn prepare(app: &App, id: &str) -> Result<Value, crate::official_sessi
     })
 }
 
-async fn renewed(app: &App, id: &str) -> io::Result<Value> {
+async fn renewed(app: &App, id: &str, old_refresh: &str) -> io::Result<Value> {
     let refreshed = auth(app, id)?;
     if identity(&refreshed).is_none_or(|v| v["id"] != id) {
         return Err(io::Error::other("返回的账号与所选账号不一致"));
     }
     let _guard = app.accounts.mutation.lock().await;
-    remember(app, &refreshed, false)?;
+    remember(app, &refreshed, false, None)?;
+    sync_shared_refresh(app, id, old_refresh, &refreshed)?;
     sync_local_auth(app, &refreshed)?;
     Ok(refreshed)
 }
@@ -747,7 +955,8 @@ pub fn merge_auth(app: &App, value: &Value) -> io::Result<bool> {
     if timestamp(&value["last_refresh"]) <= timestamp(&saved["last_refresh"]) {
         return Ok(false);
     }
-    remember(app, value, false)?;
+    remember(app, value, false, None)?;
+    sync_shared_refresh(app, id, refresh_token(&saved), value)?;
     Ok(true)
 }
 pub fn sync_local_auth(app: &App, value: &Value) -> io::Result<bool> {
@@ -831,6 +1040,45 @@ async fn subscription(app: &App, value: &Value) -> Option<Value> {
     )
     .await
 }
+fn workspace_details(account: &Value) -> Option<Value> {
+    account.as_object()?;
+    Some(json!({
+        "name":workspace_name(account),
+        "structure":account["structure"].as_str(),
+        "plan":account["plan_type"].as_str().unwrap_or("unknown"),
+    }))
+}
+fn available_workspaces(body: &Value) -> Vec<Value> {
+    let Some(accounts) = body["accounts"].as_object() else {
+        return Vec::new();
+    };
+    let order = body["account_ordering"].as_array();
+    let keys: Vec<_> = match order {
+        Some(order) => order.iter().filter_map(Value::as_str).collect(),
+        None => accounts.keys().map(String::as_str).collect(),
+    };
+    let mut seen = HashSet::new();
+    keys.into_iter()
+        .filter_map(|key| {
+            let account = &accounts.get(key)?["account"];
+            if account["is_deactivated"] == true {
+                return None;
+            }
+            let mut workspace = workspace_details(account)?;
+            let account_id = account["account_id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(key);
+            // Without an explicit order, the dictionary can also contain a "default" alias.
+            if order.is_none() && !seen.insert(account_id) {
+                return None;
+            }
+            workspace["accountId"] = json!(account_id);
+            workspace["fedramp"] = json!(account["is_fedramp_compliant_workspace"] == true);
+            Some(workspace)
+        })
+        .collect()
+}
 pub async fn read_subscription(
     bridge: &Path,
     value: &Value,
@@ -895,8 +1143,13 @@ pub async fn read_subscription(
         }
         Err(_) => (None, None),
     };
-    let account =
-        &body.as_ref().unwrap_or(&Value::Null)["accounts"][text(&value["tokens"]["account_id"])];
+    let account_id = text(&value["tokens"]["account_id"]);
+    let body = body.filter(|_| code.is_some_and(|c| (200..300).contains(&c)));
+    let accounts = body.as_ref().unwrap_or(&Value::Null);
+    let account = &accounts["accounts"][account_id];
+    let workspace = workspace_details(&account["account"]);
+    let workspaces = available_workspaces(accounts);
+    let workspace_count = workspaces.len();
     let will_renew = account["last_active_subscription"]["will_renew"] == true;
     let expires_at = account["entitlement"]
         .get("expires_at")
@@ -909,23 +1162,30 @@ pub async fn read_subscription(
     } else {
         expires_at.or(renews_at)
     };
-    let result = if code.is_some_and(|c| (200..300).contains(&c))
-        && date.is_some_and(|value| timestamp(value) != 0)
-    {
-        Some(
-            json!({"until":date,"checkedAt":now(),"willRenew":account["last_active_subscription"]["will_renew"],"status":membership_status(account)}),
-        )
+    let has_date = date.is_some_and(|value| timestamp(value) != 0);
+    let result = if has_date {
+        let mut result = json!({"until":date,"checkedAt":now(),"willRenew":account["last_active_subscription"]["will_renew"],"status":membership_status(account)});
+        if let Some(workspace) = workspace {
+            result["workspace"] = workspace;
+        }
+        if !workspaces.is_empty() {
+            result["workspaces"] = Value::Array(workspaces);
+        }
+        Some(result)
     } else {
-        None
+        workspace.map(|ws| json!({"workspace":ws,"workspaces":workspaces}))
     };
     let _ = crate::diagnostics::log(
         bridge,
         "official.subscription",
         json!({
             "account":identity(value).unwrap_or(Value::Null)["email"],
-            "status":if code.is_some_and(|c|(200..300).contains(&c))&&body.is_some(){"ok"}else{"failed"},
+            "accountId":short_account_id(account_id),
+            "structure":account["account"]["structure"].as_str(),
+            "workspaceCount":workspace_count,
+            "status":if body.is_some(){"ok"}else{"failed"},
             "httpCode":code,
-            "hasDate":result.is_some(),
+            "hasDate":has_date,
             "expiresAt":account["entitlement"]["expires_at"],
             "renewsAt":account["entitlement"]["renews_at"],
             "willRenew":account["last_active_subscription"]["will_renew"],
@@ -1056,8 +1316,12 @@ fn refresh_pending(value: &Value) -> bool {
             && timestamp(&value["last_refresh"])
                 <= i128::from(now_seconds - 8 * 86400) * 1_000_000_000)
 }
+fn wait_for_codex(id: &str, value: &Value, live: &Value) -> bool {
+    (shared_session(value, live) && refresh_pending(live))
+        || (identity(live).is_some_and(|v| v["id"] == id) && refresh_pending(value))
+}
 async fn read_quota(app: &App, id: &str, renew: bool) -> io::Result<Value> {
-    let (value, previous, selected, current_id) = {
+    let (value, previous, selected, live) = {
         let _guard = app.accounts.mutation.lock().await;
         capture(app)?;
         let selected = rows(app)?
@@ -1071,14 +1335,19 @@ async fn read_quota(app: &App, id: &str, renew: bool) -> io::Result<Value> {
                 json!({}),
             )?,
             selected,
-            identity(&current(app)?).unwrap_or(Value::Null)["id"].clone(),
+            current(app)?,
         )
     };
     let file = app.bridge.join("accounts").join(id).join("quota.json");
-    if !renew && current_id == id && refresh_pending(&value) {
+    if !renew && wait_for_codex(id, &value, &live) {
         let mut result = json!({"status":"deferred","reason":"token_refresh_pending","message":"当前账号的登录即将由 Codex 自己续期，为避免顶掉正在使用的登录暂不查询；Codex 刷新后会自动恢复。"});
         if previous["checkedAt"].is_string() {
             result["checkedAt"] = previous["checkedAt"].clone();
+        }
+        for key in ["workspace", "workspaces"] {
+            if let Some(metadata) = previous.get(key) {
+                result[key] = metadata.clone();
+            }
         }
         write_json(&file, &result)?;
         result["id"] = json!(id);
@@ -1100,7 +1369,7 @@ async fn read_quota(app: &App, id: &str, renew: bool) -> io::Result<Value> {
             });
         }
         let subscription_value = if renew {
-            renewed(app, id)
+            renewed(app, id, refresh_token(&value))
                 .await
                 .map_err(|error| crate::official_session::Failure {
                     message: error.to_string(),
@@ -1134,11 +1403,19 @@ async fn read_quota(app: &App, id: &str, renew: bool) -> io::Result<Value> {
         });
         let mut result = json!({"status":"ok","checkedAt":now(),"buckets":buckets,
             "resetCredits":reset["availableCount"],"resetCreditList":list});
-        if let Some(subscription) = subscription {
-            result["subscriptionUntil"] = subscription["until"].clone();
-            result["subscriptionCheckedAt"] = subscription["checkedAt"].clone();
-            result["subscriptionWillRenew"] = subscription["willRenew"].clone();
-            result["subscriptionStatus"] = subscription["status"].clone();
+        if let Some(mut subscription) = subscription {
+            if !subscription["until"].is_null() {
+                result["subscriptionUntil"] = subscription["until"].take();
+                result["subscriptionCheckedAt"] = subscription["checkedAt"].take();
+                result["subscriptionWillRenew"] = subscription["willRenew"].take();
+                result["subscriptionStatus"] = subscription["status"].take();
+            }
+            if subscription["workspace"].is_object() {
+                result["workspace"] = subscription["workspace"].take();
+            }
+            if subscription["workspaces"].is_array() {
+                result["workspaces"] = subscription["workspaces"].take();
+            }
         }
         Ok(result)
     }
@@ -1189,7 +1466,7 @@ async fn read_quota(app: &App, id: &str, renew: bool) -> io::Result<Value> {
             crate::diagnostics::log(
                 &app.bridge,
                 "official.error",
-                json!({"op":"quota","account":selected["email"],"kind":kind,"code":e.code,"message":e.message,"refreshError":refresh_error}),
+                json!({"op":"quota","account":selected["email"],"accountId":short_account_id(text(&value["tokens"]["account_id"])),"kind":kind,"code":e.code,"message":e.message,"refreshError":refresh_error}),
             )?;
             let mut v = previous;
             v["status"] = json!("error");
@@ -1206,10 +1483,17 @@ async fn read_quota(app: &App, id: &str, renew: bool) -> io::Result<Value> {
         crate::diagnostics::log(
             &app.bridge,
             "official.renew",
-            json!({"account":selected["email"],"status":if renewed {"ok"} else {"failed"},"refreshError":refresh_error}),
+            json!({"account":selected["email"],"accountId":short_account_id(text(&value["tokens"]["account_id"])),"status":if renewed {"ok"} else {"failed"},"refreshError":refresh_error}),
         )?;
     }
     write_json(&file, &result)?;
+    if result["status"] == "ok" && result["workspace"].is_object() {
+        let _guard = app.accounts.mutation.lock().await;
+        let mut items = rows(app)?;
+        if distinguish_labels(app, &mut items, text(&selected["email"]), None)? {
+            write_json(&app.bridge.join("accounts/index.json"), &Value::Array(items))?;
+        }
+    }
     result["id"] = json!(id);
     if renew {
         result["renewed"] = json!(renewed);
@@ -1240,25 +1524,29 @@ async fn quota_action(app: Arc<App>, input: &Value) -> io::Result<Value> {
     }
     Ok(json!({"items":items}))
 }
-fn renewal(app: &App, row: &Value, owner: &Value, used: &[Value]) -> io::Result<Value> {
+fn renewal(row: &Value, value: &Value, quota: &Value, sessions: &Sessions) -> io::Result<Value> {
     if row["pendingLogin"] == true {
         return Ok(json!({"state":"pending"}));
     }
-    if row["id"] == *owner {
+    let held_by = |id: &Value| {
+        row["id"] == *id
+            || sessions
+                .saved
+                .iter()
+                .any(|(other, auth)| other["id"] == *id && shared_session(value, auth))
+    };
+    if sessions.codex_active
+        && !sessions.current_id.is_null()
+        && (held_by(&sessions.current_id) || shared_session(value, &sessions.live))
+    {
         return Ok(json!({"state":"codex"}));
     }
-    if used.contains(&row["id"]) {
+    if sessions.remote.iter().any(held_by) {
         return Ok(json!({"state":"remote"}));
     }
-    let id = text(&row["id"]);
-    let quota = read(
-        &app.bridge.join("accounts").join(id).join("quota.json"),
-        json!({}),
-    )?;
     if quota["errorKind"] == "auth_invalid" {
         return Ok(json!({"state":"relogin"}));
     }
-    let value = auth(app, id)?;
     let Some(exp) = claims(text(&value["tokens"]["access_token"]))["exp"].as_i64() else {
         return Ok(json!({"state":"unknown"}));
     };
@@ -1280,15 +1568,20 @@ async fn renew_due(app: &Arc<App>) -> io::Result<()> {
     let Ok(_operation) = crate::config_ops::operation(&app.bridge) else {
         return Ok(());
     };
-    let used = crate::remote::server_accounts(&app.bridge)?;
     let ids = {
         let _guard = app.accounts.mutation.lock().await;
         capture(app)?;
-        let owner = owner_id(app)?;
+        let sessions = Sessions::load(app)?;
+        let mut seen = HashSet::new();
         let mut ids = vec![];
-        for row in rows(app)? {
-            if renewal(app, &row, &owner, &used)?["due"] == true {
-                ids.push(text(&row["id"]).to_owned());
+        for (row, value) in &sessions.saved {
+            let id = text(&row["id"]);
+            let quota = saved_quota(app, id)?;
+            let refresh = refresh_token(value);
+            if renewal(row, value, &quota, &sessions)?["due"] == true
+                && (refresh.is_empty() || seen.insert(refresh))
+            {
+                ids.push(id.to_owned());
             }
         }
         ids
@@ -1305,15 +1598,17 @@ async fn renew_action(app: Arc<App>, input: &Value) -> io::Result<Value> {
     }
     let _operation = crate::config_ops::operation(&app.bridge)?;
     let id = text(&input["id"]).to_owned();
-    let used = crate::remote::server_accounts(&app.bridge)?;
     let state = {
         let _guard = app.accounts.mutation.lock().await;
         capture(&app)?;
-        let row = rows(&app)?
-            .into_iter()
-            .find(|r| r["id"] == id)
+        let sessions = Sessions::load(&app)?;
+        let (row, value) = sessions
+            .saved
+            .iter()
+            .find(|(r, _)| r["id"] == id)
             .ok_or_else(|| io::Error::other("账号不存在"))?;
-        renewal(&app, &row, &owner_id(&app)?, &used)?
+        let quota = saved_quota(&app, &id)?;
+        renewal(row, value, &quota, &sessions)?
     };
     let refused = match text(&state["state"]) {
         "auto" | "retry" => None,
@@ -1346,7 +1641,7 @@ async fn reset_action(app: Arc<App>, input: &Value) -> io::Result<Value> {
     let started = std::time::Instant::now();
     let id = text(&input["id"]).to_owned();
     let credit = input["creditId"].as_str().map(str::to_owned);
-    let (selected, dir, before) = {
+    let (selected, dir, before, account_id, deferred) = {
         let _guard = app.accounts.mutation.lock().await;
         capture(&app)?;
         let selected = rows(&app)?
@@ -1354,10 +1649,13 @@ async fn reset_action(app: Arc<App>, input: &Value) -> io::Result<Value> {
             .find(|r| r["id"] == id.as_str())
             .ok_or_else(|| io::Error::other("账号不存在，请重新选择"))?;
         let dir = app.bridge.join("accounts").join(&id);
-        (selected, dir.clone(), read(&dir.join("quota.json"), json!({}))?)
+        let value = auth(&app, &id)?;
+        let account_id = short_account_id(text(&value["tokens"]["account_id"]));
+        let deferred = wait_for_codex(&id, &value, &current(&app)?);
+        (selected, dir, saved_quota(&app, &id)?, account_id, deferred)
     };
     // What the page showed before the attempt: the count and the chosen credit's expiry.
-    let mut event = json!({"account":selected["email"],"creditId":credit,
+    let mut event = json!({"account":selected["email"],"accountId":account_id,"creditId":credit,
         "creditExpiresAt":before["resetCreditList"].as_array().and_then(|rows| rows
             .iter().find(|c| c["id"].as_str() == credit.as_deref())).map_or(Value::Null, |c| c["expiresAt"].clone()),
         "availableBefore":before["resetCredits"]});
@@ -1366,9 +1664,7 @@ async fn reset_action(app: Arc<App>, input: &Value) -> io::Result<Value> {
         event["durationMs"] = json!(started.elapsed().as_millis());
         crate::diagnostics::log(&app.bridge, "official.quotaReset", event)
     };
-    if identity(&current(&app)?).unwrap_or(Value::Null)["id"] == id.as_str()
-        && refresh_pending(&auth(&app, &id)?)
-    {
+    if deferred {
         event["reason"] = json!("token_refresh_pending");
         finish(event, "refused")?;
         return Err(io::Error::other(
@@ -1474,7 +1770,7 @@ pub async fn keep_alive(app: Arc<App>) {
             && let Err(log_error) = crate::diagnostics::log(
                 &app.bridge,
                 "official.renew",
-                json!({"status":"failed","reason":error.to_string()}),
+                json!({"status":"failed","accountId":null,"reason":error.to_string()}),
             )
         {
             eprintln!("Renew failure log failed: {log_error}");
@@ -1593,4 +1889,41 @@ pub fn claims(token: &str) -> Value {
         }
     }
     serde_json::from_slice(&out).unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_rotates_only_shared_refresh_and_ignores_older_logins() {
+        crate::isolated_app(|app| {
+            let seat = |id: &str, refresh: &str| {
+                json!({
+                    "tokens":{"account_id":id,"access_token":format!("test-{id}"),"refresh_token":refresh},
+                    "last_refresh":"2026-12-01T00:00:00Z"
+                })
+            };
+            let personal = seat("personal", "shared");
+            let mut team = seat("team", "shared");
+            let other = seat("other", "independent");
+            for value in [&personal, &team, &other] {
+                remember(app, value, false, None).unwrap();
+            }
+            let live = app.codex_home().join("auth.json");
+            let mut refreshed = seat("personal", "rotated");
+            refreshed["last_refresh"] = json!("2026-12-02T00:00:00Z");
+            write_json(&live, &refreshed).unwrap();
+            capture(app).unwrap();
+            team["tokens"]["refresh_token"] = json!("rotated");
+            team["last_refresh"] = refreshed["last_refresh"].clone();
+            let read_seat = |id| auth(app, &account_key(id, "")).unwrap();
+            assert_eq!(read_seat("team"), team);
+            assert_eq!(read_seat("other"), other);
+            write_json(&live, &personal).unwrap();
+            capture(app).unwrap();
+            assert_eq!(read_seat("personal"), refreshed);
+            assert_eq!(read_seat("team"), team);
+        });
+    }
 }

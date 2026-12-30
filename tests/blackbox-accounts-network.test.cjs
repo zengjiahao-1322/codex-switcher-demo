@@ -164,7 +164,37 @@ test('会员HTTPS对照：本地TLS真请求校验证书、账号请求头及日
     result = await run();
     for (const [key, value] of Object.entries(expected)) assert.equal(result.status[key], value);
   }
+  const personal = { name: null, structure: 'personal', plan: 'free' };
+  const team = { name: '研发部', structure: 'workspace', plan: 'team' };
+  body = {
+    account_ordering: ['business', 'gone', 'malformed', 'workspace-alice'],
+    accounts: {
+      'workspace-alice': {
+        account: { name: '   ', structure: 'personal', plan_type: 'free' },
+        entitlement: { expires_at: 'invalid' },
+      },
+      gone: { account: { is_deactivated: true } },
+      malformed: { account: 'not an object' },
+      business: { account: {
+        account_id: 'team-abc', name: '  研发部 ', structure: 'workspace',
+        plan_type: 'team', is_fedramp_compliant_workspace: true,
+      } },
+    },
+  };
+  const seats = [
+    { ...team, accountId: 'team-abc', fedramp: true },
+    { ...personal, accountId: 'workspace-alice', fedramp: false },
+  ];
+  assert.deepEqual(await run(), { workspace: personal, workspaces: seats });
+  delete body.account_ordering;
+  body.accounts.default = { account: { account_id: 'workspace-alice', name: 'alias' } };
+  body.accounts['workspace-alice'].entitlement = entitlement;
+  result = await run();
+  assert.equal(result.until, entitlement.expires_at);
+  assert.deepEqual(result.workspace, personal);
+  assert.deepEqual(result.workspaces, seats.toReversed());
   for (const pair of [
+    [403, body],
     [401, 'PRIVATE ' + value.tokens.access_token],
     [200, 'not json SECRET'],
     [
@@ -177,6 +207,11 @@ test('会员HTTPS对照：本地TLS真请求校验证书、账号请求头及日
     assert.equal(await run(), null);
   }
   const log = fs.readFileSync(path.join(bridge, 'logs/switcher.log'), 'utf8');
+  const entry = log.trim().split(/\r?\n/).map((line) => JSON.parse(line))
+    .find((r) => r.event === 'official.subscription' && r.workspaceCount === 2 && !r.hasDate);
+  assert.equal(entry.accountId, 'workspac');
+  assert.equal(entry.structure, 'personal');
+  assert.doesNotMatch(log, /workspace-alice|team-abc|研发部/);
   assert.doesNotMatch(log, /PRIVATE|SECRET|fixture-refresh/);
   assert.equal(log.includes(value.tokens.access_token), false);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), value);

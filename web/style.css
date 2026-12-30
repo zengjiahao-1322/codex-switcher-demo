@@ -612,6 +612,22 @@ button.link:hover:not(:disabled) {
 #official-quota > button {
   margin-top: 6px;
 }
+.workspace-seats {
+  margin: 10px 0 6px;
+}
+.workspace-seats small {
+  display: block;
+  margin-bottom: 6px;
+}
+.workspace-seats button {
+  height: auto;
+  min-height: 32px;
+  padding: 4px 12px;
+  font-size: 12.5px;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
 #switch {
   min-width: 148px;
 }

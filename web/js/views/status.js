@@ -121,7 +121,9 @@ export function renderSummary() {
   const account = accountData?.items.find((a) => a.current);
   b.textContent = c.official ? account?.label || '未登录' : c.name;
   kind.textContent = c.official
-    ? 'ChatGPT 官方账号' + (account?.plan ? ' · ' + account.plan : '')
+    ? 'ChatGPT 官方账号' +
+      (account?.workspaceName ? ' · ' + account.workspaceName : '') +
+      (account?.plan ? ' · ' + account.plan : '')
     : '自定义 API · ' + (c.model || '默认模型');
   $('summary').replaceChildren(b, kind);
   $('summary').title = state.codexVersion || '';

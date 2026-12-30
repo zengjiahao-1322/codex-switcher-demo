@@ -164,7 +164,7 @@ export function renderSources() {
     (o) =>
       (sourceFilter === 'all' || o.kind === sourceFilter) &&
       (!q ||
-        [o.name, o.account?.email, o.provider?.baseUrl, o.provider?.model]
+        [o.name, o.account?.email, o.account?.workspaceName, o.provider?.baseUrl, o.provider?.model]
           .filter(Boolean)
           .some((text) => text.toLowerCase().includes(q))),
   );

@@ -30,6 +30,8 @@ export function sourceCard(o, { checked, using = null, model, blocked = '', acce
     p = o.provider;
   if (a) {
     if (using) head.append(using);
+    if (a.workspaceName && !a.label.includes(a.workspaceName))
+      head.append(tag(a.workspaceName, 'muted'));
     if (membershipExpired(a)) head.append(tag('会员已到期', 'changed'));
     detail.textContent = [
       (a.label === a.email ? 'ChatGPT ' : a.email + ' · ') + accountPlan(a),

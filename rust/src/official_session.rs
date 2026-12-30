@@ -81,8 +81,22 @@ impl Session {
         bridge: &Path,
         home: &Path,
     ) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Value>), Failure> {
+        Self::open_with_workspace(bridge, home, None)
+    }
+    pub fn open_with_workspace(
+        bridge: &Path,
+        home: &Path,
+        workspace_id: Option<&str>,
+    ) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Value>), Failure> {
         fs::create_dir_all(home).map_err(|_| Failure::runtime())?;
-        fs::write(home.join("config.toml"), "cli_auth_credentials_store = \"file\"\n[features]\nplugins = false\nremote_plugin = false\n[analytics]\nenabled = false\n").map_err(|_| Failure::runtime())?;
+        let mut config = String::from("cli_auth_credentials_store = \"file\"\n");
+        if let Some(id) = workspace_id {
+            config.push_str(&format!("forced_chatgpt_workspace_id = \"{id}\"\n"));
+        }
+        config.push_str(
+            "[features]\nplugins = false\nremote_plugin = false\n[analytics]\nenabled = false\n",
+        );
+        fs::write(home.join("config.toml"), config).map_err(|_| Failure::runtime())?;
         Self::spawn(bridge, home, &[])
     }
     pub fn threads(bridge: &Path, home: &Path, config: &Value) -> Result<Arc<Self>, Failure> {

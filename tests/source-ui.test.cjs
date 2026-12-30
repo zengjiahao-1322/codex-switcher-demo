@@ -639,3 +639,61 @@ test('续费实时plus覆盖过期free令牌，来源和详情显示待官方更
     ),
   );
 });
+
+test('同账号存在 Business 席位时展示工作区，未收录席位发起定向登录，已收录席位直接切换选中', async () => {
+  const accounts = [
+    {
+      id: 'a1',
+      label: 'dev@example.com',
+      email: 'dev@example.com',
+      plan: 'plus',
+      structure: 'personal',
+      workspaceName: null,
+      current: true,
+      quota: quota(70),
+      workspaces: [
+        { accountId: 'ws-biz-new', name: 'Acme Team', structure: 'workspace', plan: 'team', savedId: null },
+        { accountId: 'ws-biz-saved', name: 'Saved Corp', structure: 'workspace', plan: 'business', savedId: 'a2' },
+      ],
+    },
+    {
+      id: 'a2',
+      label: 'dev@example.com · Saved Corp',
+      email: 'dev@example.com',
+      plan: 'business',
+      structure: 'workspace',
+      workspaceName: 'Saved Corp',
+      current: false,
+      quota: quota(90),
+      workspaces: [
+        { accountId: 'ws-personal', name: null, structure: 'personal', plan: 'plus', savedId: 'a1' },
+      ],
+    },
+  ];
+  const base = backend({ accounts });
+  const page = await runPage({
+    respond: async (route, body) => {
+      if (route === 'accountLogin')
+        return { body: { status: 'waiting', authUrl: 'https://auth.example.test/biz', message: 'waiting' } };
+      return base(route, body);
+    },
+  });
+  const addBtn = page.created
+    .filter((c) => c.tag === 'button' && c.node.textContent === '添加席位「Acme Team · Business」')
+    .at(-1);
+  assert.ok(addBtn, 'missing add Business seat button');
+  await addBtn.node.onclick();
+  await page.settle();
+  assert.deepEqual(page.calls('accountLogin').at(-1).body, {
+    workspaceId: 'ws-biz-new',
+    workspaceName: 'Acme Team',
+  });
+
+  const switchBtn = page.created
+    .filter((c) => c.tag === 'button' && c.node.textContent === '切到「Saved Corp」')
+    .at(-1);
+  assert.ok(switchBtn, 'missing switch-to-saved seat button');
+  await switchBtn.node.onclick();
+  assert.equal(page.byId('provider').value, 'account:a2');
+  assert.ok(page.created.some((c) => c.tag === 'dd' && c.node.textContent === 'Saved Corp'));
+});
